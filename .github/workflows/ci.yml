@@ -31,7 +31,7 @@ jobs:
 
       # No package-lock.json is committed on purpose: the shipped site has no
       # dependencies, and package.json only exists so the checks are one command.
-      - name: Install dev tooling (eslint, jsdom, typescript)
+      - name: Install dev tooling (eslint, jsdom, typescript, axe-core)
         run: npm install --no-audit --no-fund
 
       - name: ESLint (js/, tests/, tools/)
