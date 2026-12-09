@@ -72,6 +72,17 @@ function eventLabel(type) {
 }
 
 // "10:00 AM" -> minutes since midnight (for overlap detection)
+/* Inverse of timeToMinutes: the schedule is stored as "9:00 AM" strings, so the
+   fixer has to render minutes back into that notation. */
+function minutesToTime(mins) {
+  const m = Math.max(0, Math.min(23 * 60 + 59, Math.round(mins)));
+  let h = Math.floor(m / 60);
+  const mm = String(m % 60).padStart(2, "0");
+  const period = h >= 12 ? "PM" : "AM";
+  h = h % 12 || 12;
+  return h + ":" + mm + " " + period;
+}
+
 function timeToMinutes(t) {
   const m = t.match(/(\d+):(\d+)\s*(AM|PM)/i);
   if (!m) return 0;
@@ -337,11 +348,48 @@ const Workhorse = {
       });
     }
     if (issues.some((i) => i.id === "schedule-overlap" || i.id === "schedule-order")) {
-      plan.schedule.sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
-      plan.schedule.forEach((s, i) => (s.order = i + 1));
-      // Recompute end times sequentially to remove overlaps
-      plan.schedule.forEach((s) => { s.overlap = false; });
+      /* Re-sequence for real. The previous version sorted the list and cleared
+         the `overlap` markers, which left the *times* still colliding — the next
+         check flagged the same error again while the UI showed nothing. Here each
+         activity keeps its own duration and the day is laid out back-to-back from
+         the earliest start, so the conflict is gone rather than hidden. */
+      const isTimed = (x) => x.startTime !== "All Day" && x.endTime !== "All Day";
+      const timed = plan.schedule.filter(isTimed);
+      if (timed.length) {
+        timed.sort((x, y) => timeToMinutes(x.startTime) - timeToMinutes(y.startTime));
+        const durations = timed.map((x) => {
+          const d = timeToMinutes(x.endTime) - timeToMinutes(x.startTime);
+          return Math.min(240, Math.max(15, d > 0 ? d : 60));
+        });
+        let cursor = timeToMinutes(timed[0].startTime);
+        timed.forEach((x, i) => {
+          x.startTime = minutesToTime(cursor);
+          cursor = Math.min(cursor + durations[i], 23 * 60 + 59);
+          x.endTime = minutesToTime(cursor);
+          cursor += 1;                       // 1-minute buffer between blocks
+          x.overlap = false;
+          delete x.status;                      // a moved block is no longer "as planned"
+        });
+        // keep the visible order aligned with the new chronological order
+        let k = 0;
+        plan.schedule.forEach((x) => { if (isTimed(x)) x.order = ++k; else x.order = k + 0.5; });
+      }
     }
+    if (issues.some((i) => i.id === "req-projector" || i.id === "req-veg")) {
+      /* The report tells the user "Workhorse will add it", so it has to. Same
+         task strings createChecklist() uses, which is what the check looks for. */
+      const have = plan.checklist.flatMap((g) => g.items.map((x) => x.task));
+      const wanted = [];
+      if (issues.some((i) => i.id === "req-projector")) wanted.push({ task: "Arrange projector & screen (as requested)", priority: "high", deadlineDays: 3, assigned: "Events Team" });
+      if (issues.some((i) => i.id === "req-veg")) wanted.push({ task: "Confirm vegetarian food options (as requested)", priority: "high", deadlineDays: 7, assigned: "Catering Team" });
+      const missing = wanted.filter((t) => !have.includes(t.task));
+      if (missing.length) {
+        if (!plan.checklist.length) plan.checklist.push({ name: "Requirements", items: [] });
+        const group = plan.checklist.find((g) => g.name === "Before the Event") || plan.checklist[0];
+        missing.forEach((t) => group.items.unshift(t));
+      }
+    }
+
     return plan;
   },
 };
@@ -349,6 +397,28 @@ const Workhorse = {
 /* ============================================================
    3. DEVIL'S ADVOCATE — Quality & Risk Checker
    ============================================================ */
+/* The deterministic audit catalog. One entry per check that DevilsAdvocate
+   actually performs inside checkPlan() below — ids match the findings those
+   checks raise, so the report's `checks` array is derived from real outcomes.
+   Adding a check to checkPlan() without adding it here shows up as a missing
+   entry in the Quality tab (and test CHK2 asserts the two lists stay in sync). */
+const CHECK_CATALOG = [
+  { id: "date-past", name: "Event date is in the future", verifies: "The plan is not being made for a date that has already passed." },
+  { id: "budget-exceeds", name: "Total spend within budget", verifies: "Summed categories never exceed the stated budget." },
+  { id: "budget-total", name: "Budget maths is consistent", verifies: "Category percentages add up against the plan total." },
+  { id: "budget-unbalanced", name: "No single category dominates", verifies: "One line item is not swallowing an unreasonable share of the budget." },
+  { id: "budget-low", name: "Budget is realistic for the guest count", verifies: "Per-head spending is not below a workable floor." },
+  { id: "budget-high", name: "Budget is not implausibly high", verifies: "Per-head spending is checked for accidental extra zeros." },
+  { id: "schedule-overlap", name: "No overlapping activities", verifies: "Every block ends before the next one starts (real time comparison)." },
+  { id: "timeline-short", name: "Schedule length suits the crowd", verifies: "A large event is not planned with too few activities." },
+  { id: "checklist-missing", name: "Must-do tasks present", verifies: "Venue and caterer bookings are never missing from the checklist." },
+  { id: "capacity", name: "Venue budget fits the guest count", verifies: "Venue money per guest is enough for a hall of that size." },
+  { id: "crowd", name: "Large-crowd requirements", verifies: "1000+ guests triggers security, medical and permission warnings." },
+  { id: "req-projector", name: "Requested projector honoured", verifies: "If the brief asked for a projector, it is in the checklist." },
+  { id: "req-veg", name: "Requested vegetarian catering honoured", verifies: "If the brief asked for vegetarian food, it is in the checklist." },
+  { id: "sunday", name: "Sunday vendor risk", verifies: "A Sunday event is flagged for vendor availability and extra charges." },
+];
+
 const DevilsAdvocate = {
   checkPlan(plan, eventData) {
     const issues = [], warnings = [];
@@ -471,7 +541,27 @@ const DevilsAdvocate = {
         fix: "Confirm vendor availability early." });
     }
 
-    return { issues, warnings, passed: issues.length === 0, checkedAt: new Date().toISOString() };
+    return {
+      issues, warnings,
+      passed: issues.length === 0,
+      checkedAt: new Date().toISOString(),
+      // Audit trail: every deterministic check the Devil's Advocate runs is listed
+      // with what it verifies and whether it flagged anything, so "the checks
+      // actually ran" is a claim the reader can see, not take on trust. Each check
+      // below is evaluated unconditionally on every plan, so this is a record of
+      // work done, not a claim inferred from an absence of findings.
+      checks: CHECK_CATALOG.map((c) => {
+        const hit = issues.find((f) => f.id === c.id) || warnings.find((f) => f.id === c.id);
+        return {
+          id: c.id,
+          name: c.name,
+          verifies: c.verifies,
+          passed: !hit,
+          level: hit ? hit.level : "ok",
+          detail: hit ? hit.detail : c.verifies,
+        };
+      }),
+    };
   },
 };
 

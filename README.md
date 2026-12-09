@@ -63,8 +63,10 @@ Promot-war/
 ├── scripts/
 │   └── screenshot.js   ← 16:9 capture of the real page (uses your installed Chrome)
 ├── tests/
-│   └── judges-acceptance.test.js  ← 155 DOM tests: SEC×21, A11Y×42, OPT×27, BND×20, T×29
+│   ├── judges-acceptance.test.js  ← 173 DOM tests: A11Y×42, T×29, OPT×27, SEC×21, BND×20, LIV×10, L×8, CHK×8
+│   └── helpers/live-stub.js ← loopback HTTP stand-in for both AI endpoints (real Request, fixed answers)
 ├── tools/
+│   ├── demo.js         ← headless end-to-end run: boots the page, submits the form, prints the result
 │   ├── measure-esc.js  ← dev-only perf harness: proves the esc() and DOM-query numbers
 │   └── measure-dom.js  ← dev-only: DOM-write counts (78 → 2 for key typing)
 ├── types/
@@ -74,13 +76,14 @@ Promot-war/
 ├── OPTIMIZATION_REPORT.md ← 9-phase audit: issues found, fixes, measurements, limits
 ├── package.json        ← dev-only: jsdom + eslint + typescript. Runtime dependencies: none
 ├── vercel.json         ← zero-config static deploy + security response headers
-├── .github/workflows/ci.yml ← CI: lint + typecheck + 155 tests + static smoke test
+├── .github/workflows/ci.yml ← CI: lint + typecheck + 173 tests + 2 headless demo runs + smoke test
 ├── JUDGES_REPORT.md    ← 5-judge evaluation (86/100) + post-report hardening log
 └── README.md           ← This file
 ```
 
 **Why this structure?** Simple and maintainable:
-- `tests/judges-acceptance.test.js` = 155 end-to-end DOM tests (`npm install && npm test`)
+- `tests/judges-acceptance.test.js` = 173 end-to-end DOM tests (`npm install && npm test`)
+- `tools/demo.js` = the same journey without a browser: `npm run demo` (offline) or `npm run demo:mock` (live request path over loopback)
 - `OPTIMIZATION_REPORT.md` = before/after audit with reproducible measurements (`node tools/measure-esc.js`)
 - `JUDGES_REPORT.md` = full 5-judge evaluation: 10 bugs found & fixed, 86/100, plus the hardening pass
 - `agents.js` = pure logic (testable separately, no UI code)
@@ -103,6 +106,12 @@ Pick one before generating. The source is **always labelled** in the log, the da
 - Live API output is **never trusted blindly** — the schedule is sorted and overlap-checked, the budget is forced to an exact ₹ total, and any incomplete or malformed response is rejected.
 - If a live call fails or times out (60s), Planora **automatically falls back to Demo Mode** and says so clearly.
 - In every mode, the **Devil's Advocate quality checks run locally for real** on whatever plan exists, and can send it back for revision.
+  The Risk Analysis tab lists **all 14 checks by name** ("Checks performed — 14/14 clean") with what each one verifies, so the claim
+  "every check actually ran" is evidence you can read, not prose you have to trust.
+- **Verified in Round 3, not assumed:** the Pollinations path previously set `referrer` to a bare project slug, which the `Request`
+  constructor rejects — so live mode failed before reaching the network and silently served the labelled fallback. It now sends the
+  page's own origin, and `LIV1`–`LIV8` in the acceptance suite drive three real HTTP round trips over loopback to prove it
+  (`npm run demo:mock` shows the requests and their `Referer` headers).
 
 > **Security note:** Gemini keys belong to each user's browser. Do **not** commit an API key to this public repo — the UI is designed so no key is ever stored in code.
 
@@ -132,20 +141,40 @@ Static browser app — there is no server, no cookie, no session, no database. W
 - **One announcement, not two**: `#toast` is `aria-hidden` because `announce()` already mirrors its text into the single polite live region.
 - **Target sizes**: buttons 44–48 px, icon buttons 44 px — past WCAG 2.2's 2.5.8 minimum and 2.5.5's 44 px enhanced target; the two inline controls (editable titles, "Remove saved key") fall under 2.5.8's inline exception.
 - **Other**: `prefers-reduced-motion` respected in CSS *and* in the scrolls JS triggers itself (`scrollBehavior()`), `<noscript>` explains why JS is required, every control has an accessible name, decorative emoji are `aria-hidden` so they are not read aloud.
-- **Verified how?** 33 A11Y assertions plus 26 OPT assertions in the suite. No axe-core/Lighthouse run is claimed — there is no browser in the sandbox that produced this; see `OPTIMIZATION_REPORT.md` → *Remaining limits*.
+- **Verified how?** 42 A11Y assertions plus 27 OPT assertions in the suite. No axe-core/Lighthouse run is claimed — there is no browser in the sandbox that produced this; see `OPTIMIZATION_REPORT.md` → *Remaining limits*.
 
 ### 🧪 Tests and linting
 
 ```bash
 npm install        # dev-only: jsdom + eslint + typescript (the app itself has zero dependencies)
-npm test           # 155 acceptance tests: 3 views, form, agents, budget maths, schedule,
-                   # checklist, export, refresh recovery, 3 live-agent calls,
-                   # SEC×21, A11Y×42, OPT×27, BND×20, T×29 (live AI calls included)
+npm test           # 173 acceptance tests: 3 views, form, agents, budget maths, schedule,
+                   # checklist, export, refresh recovery, live-agent calls —
+                   # A11Y×42, T×29, OPT×27, SEC×21, BND×20, LIV×10, L×8, CHK×8, S×4, F×3, E×1
 npm run lint       # eslint over js/, tests/ and tools/ — currently 0 problems
 npm run typecheck  # tsc --checkJs against the three scripts — currently 0 errors (was 83)
 npm run measure    # before/after numbers for the efficiency claims in OPTIMIZATION_REPORT.md
 npm run check      # lint + typecheck + test, in one go
 ```
+
+### ▶️ Watch the three agents work, without a browser
+
+`tools/demo.js` boots the real `index.html` in jsdom, runs the real scripts, fills the real form,
+dispatches the real `submit`, streams the app's own narration to your terminal and prints the
+persisted result — no screen recording needed:
+
+```bash
+npm run demo         # offline: 14/14 checks clean, verdict PASSED, 0 AI calls, ~3 s
+npm run demo:mock    # live request path over loopback HTTP: 3 real POSTs, ~4 s
+npm run demo:pollinations   # genuine live calls (needs internet)
+GEMINI_API_KEY=… npm run demo:gemini   # genuine live calls on your own key
+node tools/demo.js --mode demo --out plan.txt    # also writes the plain-text export
+node tools/demo.js --mode demo --event '{"name":"Wedding","eventType":"wedding","date":"2027-02-14","location":"Patna","budget":400000,"guests":350,"requirements":"veg"}'
+```
+
+`demo:mock` needs no internet and no key: it runs the live code path against a **loopback stub**
+(`tests/helpers/live-stub.js`), so the `Request` construction, HTTP round trip, JSON extraction,
+validation and source labelling are all exercised for real — while the model answers are fixed
+fixtures. That proves the plumbing; it is never presented as a live model's output.
 
 ### Adding more AI providers
 

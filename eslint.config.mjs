@@ -63,6 +63,11 @@ export default [
       globals: {
         require: "readonly", module: "writable", process: "readonly", console: "readonly",
         __dirname: "readonly", setTimeout: "readonly", clearTimeout: "readonly", setInterval: "readonly",
+        // Node 18+ ships the WHATWG network classes. The acceptance suite builds a
+        // real Request / runs a loopback HTTP server so that malformed fetch
+        // options cannot hide behind a test double (see the LIV group).
+        fetch: "readonly", Request: "readonly", Response: "readonly", Headers: "readonly",
+        AbortController: "readonly", AbortSignal: "readonly", URL: "readonly",
       },
     },
     rules: {
@@ -79,7 +84,11 @@ export default [
       sourceType: "commonjs",
       globals: {
         require: "readonly", module: "writable", process: "readonly", console: "readonly",
-        __dirname: "readonly", setTimeout: "readonly",
+        __dirname: "readonly", setTimeout: "readonly", setInterval: "readonly",
+        clearInterval: "readonly",
+        // same reason as tests/**: tools/demo.js boots the page and uses real fetch
+        fetch: "readonly", Request: "readonly", Response: "readonly", Headers: "readonly",
+        AbortController: "readonly", AbortSignal: "readonly", URL: "readonly",
       },
     },
     rules: {
