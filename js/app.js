@@ -25,9 +25,15 @@ document.querySelectorAll("[data-nav]").forEach((el) => {
     const target = el.dataset.nav;
     if (target === "home") showView("home");
     else if (target === "create") showView("planner");
+    else if (target === "dashboard-link") showView(currentPlan ? "dashboard" : "planner");
     else if (target === "how") { showView("home"); setTimeout(() => $("howSection").scrollIntoView({ behavior: "smooth" }), 50); }
     else if (target === "features") { showView("home"); setTimeout(() => $("featuresSection").scrollIntoView({ behavior: "smooth" }), 50); }
   });
+});
+
+// Notification bell — simple demo feedback
+$("notifBtn").addEventListener("click", () => {
+  showToast(currentPlan ? "🔔 Your latest plan is ready in the Dashboard." : "🔔 No notifications yet. Create your first event plan!");
 });
 
 /* ---------- Date defaults ---------- */
@@ -44,11 +50,14 @@ function setStatus(agent, state, message) {
   const statusEl = $("status-" + agent);
   const msgEl = $("msg-" + agent);
   const cardEl = $("card-" + agent);
+  const progressEl = $("progress-" + agent);
   const labels = { waiting: "Waiting", working: "Working", reviewing: "Reviewing", approved: "Approved ✓", issue: "Issue!" };
+  const progress = { waiting: "0%", working: "55%", reviewing: "75%", approved: "100%", issue: "40%" };
   statusEl.textContent = labels[state] || state;
   statusEl.className = "status " + state;
   cardEl.classList.toggle("active", state === "working" || state === "reviewing");
   cardEl.classList.toggle("done", state === "approved");
+  if (progressEl) progressEl.style.width = progress[state] || "0%";
   if (message) msgEl.textContent = message;
 }
 
@@ -108,7 +117,8 @@ $("eventForm").addEventListener("submit", async (e) => {
 async function runWorkflow(eventData) {
   const btn = $("generateBtn");
   btn.disabled = true;
-  btn.textContent = "⏳ Agents are working…";
+  btn.querySelector(".btn-spinner").hidden = false;
+  btn.querySelector(".btn-label").textContent = "Agents are working…";
   $("skeletonBox").hidden = false;
   $("agentLog").innerHTML = "";
   $("stepsBox").hidden = true;
@@ -170,11 +180,13 @@ async function runWorkflow(eventData) {
   showToast("✅ Your checked plan is ready!");
 
   btn.disabled = false;
-  btn.textContent = "✦ Generate My Event Plan";
+  btn.querySelector(".btn-spinner").hidden = true;
+  btn.querySelector(".btn-label").textContent = "✦ Generate Event Plan →";
 }
 
 /* ---------- Dashboard rendering ---------- */
 function renderDashboard(plan, report, revisionLog) {
+  resetToOverview();
   const { eventData, schedule, budget, checklist } = plan;
   const dateStr = new Date(eventData.date + "T00:00:00").toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   const totalTasks = checklist.reduce((s, g) => s + g.items.length, 0);
@@ -249,7 +261,7 @@ function renderBudget(budget) {
   $("budgetSummary").innerHTML = `
     <div class="row"><span>Allocated (estimated)</span><strong>${AgentTrio.formatINR(sum)}</strong></div>
     <div class="row"><span>Your budget</span><strong>${AgentTrio.formatINR(budget.total)}</strong></div>
-    <div class="row"><span>Remaining balance</span><strong style="color:${remaining < 0 ? "var(--danger)" : "var(--success)"}">${AgentTrio.formatINR(remaining)}</strong></div>
+    <div class="row"><span>Remaining balance</span><strong style="color:${remaining < 0 ? "var(--error)" : "var(--success)"}">${AgentTrio.formatINR(remaining)}</strong></div>
     <div class="row total"><span>Total estimated</span><span>${AgentTrio.formatINR(sum)}</span></div>`;
 
   drawDonut(budget.categories, sum);
@@ -339,19 +351,30 @@ function renderQuality(report, revisionLog) {
   }
   $("revisionLog").innerHTML = revisionLog.length
     ? `<h4>🔄 Revision History</h4><ul>${revisionLog.map((r) => `<li>${r}</li>`).join("")}</ul>`
-    : `<h4>🔄 Revision History</h4><p style="color:var(--secondary)">No revisions needed — the first draft passed all checks.</p>`;
+    : `<h4>🔄 Revision History</h4><p style="color:var(--body)">No revisions needed — the first draft passed all checks.</p>`;
 }
 
-/* ---------- Tabs ---------- */
-document.querySelectorAll(".tab").forEach((tab) => {
-  tab.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
-    tab.classList.add("active");
-    ["schedule", "budget", "checklist", "quality"].forEach((name) => {
-      $("panel-" + name).hidden = name !== tab.dataset.tab;
+/* ---------- Sidebar tab switching ---------- */
+const PANELS = ["overview", "schedule", "budget", "checklist", "quality"];
+document.querySelectorAll(".side-item").forEach((item) => {
+  item.addEventListener("click", () => {
+    document.querySelectorAll(".side-item").forEach((t) => t.classList.remove("active"));
+    item.classList.add("active");
+    PANELS.forEach((name) => {
+      const panel = $("panel-" + name);
+      if (panel) panel.hidden = name !== item.dataset.tab;
     });
   });
 });
+
+// When a fresh plan is rendered, return the sidebar to Overview
+function resetToOverview() {
+  document.querySelectorAll(".side-item").forEach((t) => t.classList.toggle("active", t.dataset.tab === "overview"));
+  PANELS.forEach((name) => {
+    const panel = $("panel-" + name);
+    if (panel) panel.hidden = name !== "overview";
+  });
+}
 
 /* ---------- Dashboard actions ---------- */
 $("regenerateBtn").addEventListener("click", () => {
