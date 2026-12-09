@@ -9,8 +9,18 @@ const $ = (id) => document.getElementById(id);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const DONUT_COLORS = ["#6955E8", "#20A779", "#F2A64A", "#2E7CD6", "#E05252", "#8B7CF0", "#6B7280"];
 
+/* SECURITY: escape user input AND model-produced strings before they touch
+   innerHTML — a form value or an AI response must never inject markup. */
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+  ));
+}
+
 let currentPlan = null;
 let currentReport = null;
+let lastRevisionLog = [];
+let workflowBusy = false;
 
 /* ---------- AI source helpers ---------- */
 const KEY_STORAGE = "planora.geminiKey";
@@ -31,12 +41,13 @@ function providerName(mode) {
 
 /* Load a gitignored local key file if present (dev convenience).
    On public deployments this 404s silently — visitors use the UI field. */
-fetch("js/config.local.json")
+if (typeof fetch === "function") fetch("js/config.local.json")
   .then((r) => (r.ok ? r.json() : null))
   .then((cfg) => {
     if (cfg && cfg.geminiKey) {
       localConfig = cfg;
       log("system", "🔑 Local Gemini key loaded from js/config.local.json (gitignored — never committed).");
+      updateKeyStatus();
     }
   })
   .catch(() => { /* no local config — perfectly normal */ });
@@ -226,6 +237,7 @@ function log(agent, html) {
   const div = document.createElement("div");
   div.className = "log-entry " + agent;
   const names = { mastermind: "🧠 Mastermind", workhorse: "🛠️ Workhorse", devil: "😈 Devil's Advocate", system: "⚙️ System" };
+  // html callers embed <b> tags deliberately; raw user/model data must come pre-escaped with esc()
   div.innerHTML = `<strong>${names[agent] || agent}:</strong> ${html}`;
   box.appendChild(div);
   box.scrollTop = box.scrollHeight;
@@ -252,9 +264,17 @@ function readForm() {
   const errors = [];
   if (!data.eventName) errors.push("Please enter an event name.");
   if (!data.date) errors.push("Please pick an event date.");
+  else if (data.date < new Date().toISOString().split("T")[0]) errors.push("That date is in the past — choose a future date.");
   if (!data.location) errors.push("Please enter the event location.");
-  if (!data.budget || data.budget < 1000) errors.push("Budget must be at least ₹1,000.");
-  if (!data.guests || data.guests < 10 || data.guests > 10000) errors.push("Guests must be between 10 and 10,000.");
+  if (!Number.isFinite(data.budget) || data.budget < 1000) errors.push("Budget must be a number of at least ₹1,000.");
+  else if (data.budget > 100000000) errors.push("Budget looks unrealistic (max ₹10 crore).");
+  if (!Number.isFinite(data.guests) || data.guests < 10 || data.guests > 10000) errors.push("Guests must be between 10 and 10,000.");
+  // visible field markers
+  $("eventName").classList.toggle("invalid", !data.eventName);
+  $("eventLocation").classList.toggle("invalid", !data.location);
+  $("eventDate").classList.toggle("invalid", !data.date || data.date < new Date().toISOString().split("T")[0]);
+  $("budget").classList.toggle("invalid", !Number.isFinite(data.budget) || data.budget < 1000);
+  $("guests").classList.toggle("invalid", !Number.isFinite(data.guests) || data.guests < 10 || data.guests > 10000);
   return { data, errors };
 }
 
@@ -300,35 +320,38 @@ async function generatePlan(eventData, mode, cb) {
     if (gemini) trackGeminiRequests(1);
   }
 
-  // 2) Workhorse — live plan draft
+  // 2) Workhorse — live plan draft (DEMO MODE NEVER TOUCHES THE NETWORK)
   let plan;
-  cb.onPhase && cb.onPhase("workhorse", "start");
-  try {
-    const draft = await LiveAI.draftPlan(eventData, opts);
-    liveCalls.workhorse = true;
-    plan = {
-      eventData,
-      steps: steps || AgentTrio.Mastermind.breakTask(eventData),
-      schedule: draft.schedule,
-      budget: draft.budget,
-      checklist: draft.checklist,
-      source: "live-" + mode,
-      aiStats: draft.aiStats,
-    };
-    cb.onPhase && cb.onPhase("workhorse", "done", null, draft);
-  } catch (err) {
+  if (!live) {
     plan = AgentTrio.buildPlan(eventData);
-    if (steps) plan.steps = steps;
-    plan.source = live ? "demo-fallback" : "demo";
-    if (live) {
+    plan.source = "demo";
+  } else {
+    cb.onPhase && cb.onPhase("workhorse", "start");
+    try {
+      const draft = await LiveAI.draftPlan(eventData, opts);
+      liveCalls.workhorse = true;
+      plan = {
+        eventData,
+        steps: steps || AgentTrio.Mastermind.breakTask(eventData),
+        schedule: draft.schedule,
+        budget: draft.budget,
+        checklist: draft.checklist,
+        source: "live-" + mode,
+        aiStats: draft.aiStats,
+      };
+      cb.onPhase && cb.onPhase("workhorse", "done", null, draft);
+    } catch (err) {
+      plan = AgentTrio.buildPlan(eventData);
+      if (steps) plan.steps = steps;
+      plan.source = "demo-fallback";
       plan.fallbackReason = err.quota
         ? `quota exhausted (${err.quota.quotaId}, limit ${err.quota.quotaValue})`
         : err.message;
       plan.fallbackMode = mode;
+      cb.onPhase && cb.onPhase("workhorse", "fail", err);
     }
-    cb.onPhase && cb.onPhase("workhorse", "fail", err);
+    if (gemini) trackGeminiRequests(1); // Google counts failed requests against quota too
   }
-  if (live && gemini) trackGeminiRequests(1);
 
   // 3) Deterministic quality gate — REAL local checks + revision loop, always
   const rev = AgentTrio.runRevisions(plan);
@@ -368,7 +391,7 @@ function renderSteps(plan) {
     ? '<span class="step-src live">🌐 live AI</span>'
     : '<span class="step-src local">🧠 local logic</span>';
   $("stepsList").innerHTML = plan.steps.map((s) =>
-    `<li><b>${s.title}</b> — ${s.reason} <span class="assignee">→ ${s.assignee}</span> ${badge}</li>`).join("");
+    `<li><b>${esc(s.title)}</b> — ${esc(s.reason)} <span class="assignee">→ ${esc(s.assignee)}</span> ${badge}</li>`).join("");
 }
 
 async function runWorkflow(eventData) {
@@ -382,6 +405,8 @@ async function runWorkflow(eventData) {
     $("geminiKey").focus();
     return;
   }
+  if (workflowBusy) return; // no duplicate runs from impatient clicking
+  workflowBusy = true;
   btn.disabled = true;
   btn.querySelector(".btn-spinner").hidden = false;
   btn.querySelector(".btn-label").textContent = mode === "demo" ? "Agents are working…" : "🌐 All 3 agents are calling the live AI…";
@@ -393,7 +418,7 @@ async function runWorkflow(eventData) {
 
   // Kick off — the live calls themselves ARE the animation in live mode
   setStatus("mastermind", "working", mode === "demo" ? "Understanding requirements & setting priorities…" : `🌐 Asking ${providerLabel} for strategy…`);
-  log("mastermind", `Received: <b>${eventData.eventName}</b> — ${AgentTrio.eventLabel(eventData.eventType)} at ${eventData.location}, ${eventData.guests} guests, budget ${AgentTrio.formatINR(eventData.budget)}.`);
+  log("mastermind", `Received: <b>${esc(eventData.eventName)}</b> — ${esc(AgentTrio.eventLabel(eventData.eventType))} at ${esc(eventData.location)}, ${Number(eventData.guests) || 0} guests, budget ${AgentTrio.formatINR(eventData.budget)}.`);
   if (mode === "demo") await wait(700);
 
   const started = Date.now();
@@ -406,7 +431,7 @@ async function runWorkflow(eventData) {
         log("mastermind", `Live strategy from <b>${info.model}</b>: <b>${info.steps.length} steps</b> with team assignments.`);
         setStatus("mastermind", "approved", "🌐 Live strategy received");
       } else if (phase === "fail" && agent === "mastermind") {
-        log("system", `⚠️ Mastermind live call failed (${err.message}) — deterministic local steps used (labelled).`);
+        log("system", `⚠️ Mastermind live call failed (${esc(err.message)}) — deterministic local steps used (labelled).`);
         setStatus("mastermind", "approved", "🧠 Local strategy (live failed)");
       } else if (phase === "start" && agent === "workhorse") {
         setStatus("workhorse", "working", `🌐 ${providerLabel} is drafting schedule + budget + checklist…`);
@@ -417,7 +442,7 @@ async function runWorkflow(eventData) {
         setStatus("devil", "reviewing", `🌐 ${providerLabel} running a second-opinion risk audit…`);
         log("devil", `Asking <b>${providerName(mode)}</b> for an extra risk audit on top of my checks…`);
       } else if (phase === "fail" && agent === "devil") {
-        log("system", `⚠️ Devil live audit failed (${err.message}) — deterministic checks stand (they always ran).`);
+        log("system", `⚠️ Devil live audit failed (${esc(err.message)}) — deterministic checks stand (they always ran).`);
       }
     },
   });
@@ -428,7 +453,7 @@ async function runWorkflow(eventData) {
     log("workhorse", `Live draft arrived in <b>${secs}s</b> — I validated & normalised: <b>${plan.schedule.length} activities</b>, <b>${plan.budget.categories.length} categories</b> (exact ₹ total), <b>${plan.checklist.reduce((s, g) => s + g.items.length, 0)} tasks</b>.`);
     setStatus("workhorse", "approved", "🌐 Live draft validated");
   } else if (plan.source === "demo-fallback") {
-    log("system", `⚠️ Workhorse live call failed (${plan.fallbackReason}) — plan body built from <b>Demo Mode templates</b>, clearly labelled.`);
+    log("system", `⚠️ Workhorse live call failed (${esc(plan.fallbackReason)}) — plan body built from <b>Demo Mode templates</b>, clearly labelled.`);
     setStatus("mastermind", plan.liveCalls.mastermind ? "approved" : "approved", plan.liveCalls.mastermind ? "🌐 Live strategy received" : "🧠 Local strategy");
     setStatus("workhorse", "approved", "🧪 Local draft (live failed)");
   } else {
@@ -451,19 +476,19 @@ async function runWorkflow(eventData) {
   if (findings.length === 0) {
     log("devil", `I checked budget, overlaps, missing tasks, capacity & timelines — <b>no mistakes found!</b> ✅`);
   } else {
-    findings.forEach((f) => log("devil", `${f.level === "error" ? "🚨" : "⚠️"} <b>${f.title}</b> — ${f.detail}`));
+    findings.forEach((f) => log("devil", `${f.level === "error" ? "🚨" : "⚠️"} <b>${esc(f.title)}</b> — ${esc(f.detail)}`));
   }
   await wait(700);
 
   // Live audit findings (advisory layer) — narrate honestly
   if (report.liveFindings && report.liveFindings.length > 0) {
-    log("devil", `🤖 ${report.liveModel} added a second-opinion audit — <b>${report.liveFindings.length} advisory findings</b> (see Risk Analysis):`);
-    report.liveFindings.forEach((f) => log("devil", `🤖 <b>${f.title}</b> — ${f.detail} <em>→ ${f.fix}</em>`));
+    log("devil", `🤖 ${esc(report.liveModel)} added a second-opinion audit — <b>${report.liveFindings.length} advisory findings</b> (see Risk Analysis):`);
+    report.liveFindings.forEach((f) => log("devil", `🤖 <b>${esc(f.title)}</b> — ${esc(f.detail)} <em>→ ${esc(f.fix)}</em>`));
     await wait(600);
   } else if (report.liveFindings && report.liveFindings.length === 0) {
     log("devil", `🤖 Live second-opinion audit: <b>no additional risks</b> beyond my deterministic checks.`);
   } else if (report.liveError) {
-    log("devil", `🤖 Live audit unavailable (${report.liveError}) — report relies on deterministic checks.`);
+    log("devil", `🤖 Live audit unavailable (${esc(report.liveError)}) — report relies on deterministic checks.`);
   }
 
   // Revision loop
@@ -472,7 +497,7 @@ async function runWorkflow(eventData) {
     setStatus("workhorse", "working", "Revising the plan…");
     log("system", `Devil's Advocate sent work back. Workhorse is revising (${rounds} round${rounds > 1 ? "s" : ""})…`);
     await wait(900);
-    log("workhorse", `Revised! ${revisionLog.join(" • ")}`);
+    log("workhorse", `Revised! ${revisionLog.map(esc).join(" • ")}`);
     setStatus("workhorse", "approved", "Revised. Ready for re-check!");
     setStatus("devil", "reviewing", "Re-checking the revised plan…");
     await wait(700);
@@ -490,11 +515,36 @@ async function runWorkflow(eventData) {
   btn.disabled = false;
   btn.querySelector(".btn-spinner").hidden = true;
   btn.querySelector(".btn-label").textContent = "✦ Generate Event Plan →";
+  workflowBusy = false;
 }
 
 /* ---------- Dashboard rendering ---------- */
+
+/* Persist the last generated plan so a refresh (edge case 10) never loses
+   work. Stored locally in the browser only. */
+const STATE_STORAGE = "planora.lastPlan";
+function savePlanState() {
+  if (!currentPlan || !currentReport) return;
+  try {
+    localStorage.setItem(STATE_STORAGE, JSON.stringify({ v: 1, plan: currentPlan, report: currentReport, revisionLog: lastRevisionLog }));
+  } catch (e) { /* quota/full privacy mode — degrade silently */ }
+}
+function restorePlanState() {
+  try {
+    const raw = localStorage.getItem(STATE_STORAGE);
+    if (!raw) return false;
+    const st = JSON.parse(raw);
+    if (!st || st.v !== 1 || !st.plan || !Array.isArray(st.plan.schedule) || !st.plan.budget || !st.plan.checklist) return false;
+    currentPlan = st.plan;
+    currentReport = st.report || AgentTrio.DevilsAdvocate.checkPlan(currentPlan, currentPlan.eventData);
+    renderDashboard(currentPlan, currentReport, st.revisionLog || []);
+    return true;
+  } catch (e) { return false; }
+}
+
 function renderDashboard(plan, report, revisionLog) {
   resetToOverview();
+  lastRevisionLog = revisionLog || [];
   renderSourceBanner(plan);
   const { eventData, schedule, budget, checklist } = plan;
   const dateStr = new Date(eventData.date + "T00:00:00").toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
@@ -502,8 +552,8 @@ function renderDashboard(plan, report, revisionLog) {
 
   // Overview
   $("overviewGrid").innerHTML = [
-    ["Event", `${eventData.eventName} (${AgentTrio.eventLabel(eventData.eventType)})`],
-    ["Date & Location", `${dateStr} • ${eventData.location}`],
+    ["Event", `${esc(eventData.eventName)} (${esc(AgentTrio.eventLabel(eventData.eventType))})`],
+    ["Date & Location", `${esc(dateStr)} • ${esc(eventData.location)}`],
     ["Guests", `${eventData.guests} guests`],
     ["Total Budget", AgentTrio.formatINR(eventData.budget)],
     ["Plan Items", `${schedule.length} activities • ${budget.categories.length} budget categories • ${totalTasks} tasks`],
@@ -525,7 +575,28 @@ function renderDashboard(plan, report, revisionLog) {
   renderSchedule(schedule);
   renderBudget(budget);
   renderChecklist(checklist);
-  renderQuality(report, revisionLog || []);
+  renderQuality(report, lastRevisionLog);
+  savePlanState();
+}
+
+function attachScheduleEditing() {
+  document.querySelectorAll("#scheduleList strong[contenteditable]").forEach((el) => {
+    el.addEventListener("blur", () => {
+      const idx = (parseInt(el.dataset.order, 10) || 0) - 1;
+      const item = currentPlan && currentPlan.schedule[idx];
+      if (!item) return;
+      const next = el.textContent.trim().slice(0, 80);
+      if (!next || next === item.title) { renderSchedule(currentPlan.schedule); return; }
+      item.title = next;
+      // edits must flow through the real quality gate again
+      currentReport = AgentTrio.DevilsAdvocate.checkPlan(currentPlan, currentPlan.eventData);
+      renderSchedule(currentPlan.schedule);
+      renderQuality(currentReport, lastRevisionLog);
+      savePlanState();
+      showToast("✏️ Activity renamed — checks re-ran");
+    });
+    el.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); el.blur(); } });
+  });
 }
 
 function renderSchedule(schedule) {
@@ -535,17 +606,18 @@ function renderSchedule(schedule) {
     : "";
   $("scheduleList").innerHTML = schedule.map((s) => `
     <div class="timeline-item ${s.overlap ? "overlap" : ""}">
-      <div class="timeline-dot">${s.order}</div>
+      <div class="timeline-dot">${Number(s.order) || 0}</div>
       <div class="timeline-body">
         <div class="timeline-meta">
-          <span class="timeline-time">${s.startTime} – ${s.endTime}</span>
-          <span class="timeline-status ${s.overlap ? "conflict" : ""}">${s.overlap ? "⚠️ Overlap" : s.status}</span>
+          <span class="timeline-time">${esc(s.startTime)} – ${esc(s.endTime)}</span>
+          <span class="timeline-status ${s.overlap ? "conflict" : ""}">${s.overlap ? "⚠️ Overlap" : esc(s.status)}</span>
         </div>
-        <strong contenteditable="true" spellcheck="false" title="Click to edit">${s.title}</strong>
-        <p>${s.desc}</p>
-        <div class="timeline-assignee">👥 Assigned: ${s.assigned}</div>
+        <strong contenteditable="true" spellcheck="false" data-order="${Number(s.order) || 0}" title="Click to edit">${esc(s.title)}</strong>
+        <p>${esc(s.desc)}</p>
+        <div class="timeline-assignee">👥 Assigned: ${esc(s.assigned)}</div>
       </div>
     </div>`).join("");
+  attachScheduleEditing();
 }
 
 function renderBudget(budget) {
@@ -561,8 +633,8 @@ function renderBudget(budget) {
 
   $("budgetTable").innerHTML = budget.categories.map((c, i) => `
     <div class="budget-row">
-      <span class="cat-name"><span class="dot" style="background:${DONUT_COLORS[i % DONUT_COLORS.length]}"></span>${c.name}</span>
-      <input type="number" min="0" step="100" value="${c.amount}" data-cat="${i}" aria-label="${c.name} amount" />
+      <span class="cat-name"><span class="dot" style="background:${DONUT_COLORS[i % DONUT_COLORS.length]}"></span>${esc(c.name)}</span>
+      <input type="number" min="0" step="100" value="${c.amount}" data-cat="${i}" aria-label="${esc(c.name)} amount" />
       <span class="pct">${c.percent}%</span>
       <div class="budget-progress"><div style="width:${c.percent}%;background:${DONUT_COLORS[i % DONUT_COLORS.length]}"></div></div>
     </div>`).join("");
@@ -587,8 +659,10 @@ function renderBudget(budget) {
       const fresh = AgentTrio.DevilsAdvocate.checkPlan(currentPlan, currentPlan.eventData);
       currentReport = fresh;
       renderBudget(currentPlan.budget);
-      renderQuality(fresh, []);
-      showToast("💰 Budget updated — quality checks re-ran.");
+      renderSchedule(currentPlan.schedule); // overlap flags & plan totals refresh too
+      renderQuality(fresh, lastRevisionLog);
+      savePlanState();
+      showToast(fresh.issues.length ? "💰 Budget updated — issues found, see Risk Analysis" : "💰 Budget updated — checks re-ran, all good.");
     });
   });
 }
@@ -604,7 +678,7 @@ function drawDonut(categories, total) {
     const dash = frac * C;
     html += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${DONUT_COLORS[i % DONUT_COLORS.length]}"
       stroke-width="${stroke}" stroke-dasharray="${dash} ${C - dash}" stroke-dashoffset="${-offset}"
-      transform="rotate(-90 ${cx} ${cy})"><title>${c.name}: ${AgentTrio.formatINR(c.amount)}</title></circle>`;
+      transform="rotate(-90 ${cx} ${cy})"><title>${esc(c.name)}: ${AgentTrio.formatINR(c.amount)}</title></circle>`;
     offset += dash;
   });
   svg.innerHTML = html;
@@ -612,20 +686,20 @@ function drawDonut(categories, total) {
 
 function renderChecklist(checklist) {
   const eventDate = new Date(currentPlan.eventData.date + "T00:00:00");
-  $("checklistGroups").innerHTML = checklist.map((group) => `
+  $("checklistGroups").innerHTML = checklist.map((group, gidx) => `
     <div class="check-group">
-      <h4>${group.name}</h4>
+      <h4>${esc(group.name)}</h4>
       ${group.items.map((item, idx) => {
         const deadline = new Date(eventDate); deadline.setDate(deadline.getDate() - item.deadlineDays);
         const dStr = deadline.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
         return `
         <label class="check-item">
-          <input type="checkbox" data-group="${group.name}" data-idx="${idx}" ${item.done ? "checked" : ""} />
-          <span class="task-name">${item.task}</span>
+          <input type="checkbox" data-gidx="${gidx}" data-idx="${idx}" ${item.done ? "checked" : ""} />
+          <span class="task-name">${esc(item.task)}</span>
           <span class="check-meta">
             <span class="priority ${item.priority}">${item.priority}</span>
             <span class="check-tag">📅 ${dStr}</span>
-            <span class="check-tag">👥 ${item.assigned}</span>
+            <span class="check-tag">👥 ${esc(item.assigned)}</span>
           </span>
         </label>`;
       }).join("")}
@@ -639,7 +713,15 @@ function renderChecklist(checklist) {
     $("checkProgressText").textContent = `${pct}% done (${checked}/${boxes.length})`;
     boxes.forEach((b) => b.closest(".check-item").classList.toggle("done", b.checked));
   }
-  boxes.forEach((b) => b.addEventListener("change", updateProgress));
+  boxes.forEach((b) => b.addEventListener("change", () => {
+    // persist completion into the plan itself (survives re-renders + refresh)
+    if (currentPlan) {
+      const g = currentPlan.checklist[parseInt(b.dataset.gidx, 10)];
+      const item = g && g.items[parseInt(b.dataset.idx, 10)];
+      if (item) { item.done = b.checked; savePlanState(); }
+    }
+    updateProgress();
+  }));
   updateProgress();
 }
 
@@ -650,9 +732,9 @@ function renderQuality(report, revisionLog) {
   } else {
     $("riskReport").innerHTML = all.map((r) => `
       <div class="risk-item ${r.level === "error" ? "error" : "warning"}">
-        <strong>${r.level === "error" ? "🚨" : "⚠️"} ${r.title}</strong>
-        <div>${r.detail}</div>
-        ${r.fix ? `<span class="fix">${r.fix}</span>` : ""}
+        <strong>${r.level === "error" ? "🚨" : "⚠️"} ${esc(r.title)}</strong>
+        <div>${esc(r.detail)}</div>
+        ${r.fix ? `<span class="fix">${esc(r.fix)}</span>` : ""}
       </div>`).join("") +
       (report.passed
         ? `<div class="risk-item ok"><strong>✅ After revision, all serious errors are resolved.</strong> Remaining items are warnings to keep in mind.</div>`
@@ -666,17 +748,17 @@ function renderQuality(report, revisionLog) {
       adv.innerHTML = `<h4>🤖 Live AI second opinion — advisory (not deterministic checks)</h4>` +
         report.liveFindings.map((f) => `
         <div class="risk-item warning">
-          <strong>⚠️ ${f.title}</strong>
-          <div>${f.detail}</div>
-          ${f.fix ? `<span class="fix">${f.fix}</span>` : ""}
+          <strong>⚠️ ${esc(f.title)}</strong>
+          <div>${esc(f.detail)}</div>
+          ${f.fix ? `<span class="fix">${esc(f.fix)}</span>` : ""}
         </div>`).join("") +
-        `<p class="advisory-note">Audited by ${report.liveModel}. These are extra opinions from the live model — the deterministic checks above remain the actual quality gate.</p>`;
+        `<p class="advisory-note">Audited by ${esc(report.liveModel)}. These are extra opinions from the live model — the deterministic checks above remain the actual quality gate.</p>`;
     } else if (report.liveFindings && report.liveFindings.length === 0) {
       adv.hidden = false;
-      adv.innerHTML = `<h4>🤖 Live AI second opinion</h4><div class="risk-item ok"><strong>No additional risks found</strong> by ${report.liveModel} beyond the deterministic checks.</div>`;
+      adv.innerHTML = `<h4>🤖 Live AI second opinion</h4><div class="risk-item ok"><strong>No additional risks found</strong> by ${esc(report.liveModel)} beyond the deterministic checks.</div>`;
     } else if (report.liveError) {
       adv.hidden = false;
-      adv.innerHTML = `<h4>🤖 Live AI second opinion</h4><div class="risk-item warning"><strong>Live audit unavailable</strong> (${report.liveError}). This report is based on deterministic checks only — which always ran.</div>`;
+      adv.innerHTML = `<h4>🤖 Live AI second opinion</h4><div class="risk-item warning"><strong>Live audit unavailable</strong> (${esc(report.liveError)}). This report is based on deterministic checks only — which always ran.</div>`;
     } else {
       adv.hidden = true;
       adv.innerHTML = "";
@@ -698,7 +780,7 @@ function renderQuality(report, revisionLog) {
   }
 
   $("revisionLog").innerHTML = revisionLog.length
-    ? `<h4>🔄 Revision History</h4><ul>${revisionLog.map((r) => `<li>${r}</li>`).join("")}</ul>`
+    ? `<h4>🔄 Revision History</h4><ul>${revisionLog.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`
     : `<h4>🔄 Revision History</h4><p style="color:var(--body)">No revisions needed — the first draft passed all checks.</p>`;
 }
 
@@ -759,7 +841,7 @@ function renderSourceBanner(plan) {
   if (!dash) return;
   if (plan.source === "live-pollinations" || plan.source === "live-gemini") {
     const who = plan.source === "live-gemini" ? "<b>Google Gemini</b> (your free AI Studio key, sent only to googleapis.com)" : "the <b>Pollinations.ai free API</b> (no key)";
-    const stats = plan.aiStats ? ` <span style="opacity:.8">(${plan.aiStats.model}${plan.aiStats.tokens ? ", " + plan.aiStats.tokens.toLocaleString("en-IN") + " tokens" : ""})</span>` : "";
+    const stats = plan.aiStats ? ` <span style="opacity:.8">(${esc(plan.aiStats.model)}${plan.aiStats.tokens ? ", " + plan.aiStats.tokens.toLocaleString("en-IN") + " tokens" : ""})</span>` : "";
     const lc = plan.liveCalls || {};
     const perAgent = `🧠 ${lc.mastermind ? "live ✓" : "local"} · 🛠️ ${lc.workhorse ? "live ✓" : "local"} · 😈 ${lc.devil ? "live audit ✓" : "checks only"}`;
     const quota = plan.source === "live-gemini" ? `<br><span style="font-weight:400">${quotaLine()}</span>` : "";
@@ -768,7 +850,7 @@ function renderSourceBanner(plan) {
   } else if (plan.source === "demo-fallback") {
     dash.className = "demo-banner warn";
     const quota = plan.fallbackMode === "gemini" ? `<br><span style="font-weight:400">${quotaLine()}</span>` : "";
-    dash.innerHTML = `<strong>🧪 Demo Mode (fallback)</strong> — The live API (${providerName(plan.fallbackMode || "pollinations")}) was unavailable (<i>${plan.fallbackReason || "network error"}</i>), so this plan was generated from <b>local templates</b>. We won't pretend it came from a live model. Quality checks ran locally as usual.${quota}`;
+    dash.innerHTML = `<strong>🧪 Demo Mode (fallback)</strong> — The live API (${providerName(plan.fallbackMode || "pollinations")}) was unavailable (<i>${esc(plan.fallbackReason || "network error")}</i>), so this plan was generated from <b>local templates</b>. We won't pretend it came from a live model. Quality checks ran locally as usual.${quota}`;
   } else {
     dash.className = "demo-banner";
     dash.innerHTML = "<strong>🧪 Demo Mode</strong> — Sample-generated plan (local templates, no live AI API used). Quality checks below actually ran on this plan — we never claim verification that didn't happen.";
@@ -812,10 +894,10 @@ function buildPlainTextPlan() {
     ? "\n\n🤖 LIVE AI SECOND OPINION (advisory)\n" + currentReport.liveFindings.map((f) => `  • ${f.title} — ${f.detail} → ${f.fix}`).join("\n")
     : "";
   const lc = currentPlan.liveCalls;
-  const callLine = lc ? `Agents: 🧠 ${lc.mastermind ? "live" : "local"} · 🛠️ ${lc.workhorse ? "live" : "local"} · 😈 ${lc.devil ? "live audit" : "checks only"}` : srcLine;
+  const agentLine = lc ? `Agents: 🧠 ${lc.mastermind ? "live" : "local"} · 🛠️ ${lc.workhorse ? "live" : "local"} · 😈 ${lc.devil ? "live audit" : "checks only"}` : "";
   return `PLANORA — THE AGENT TRIO
 ${"=".repeat(44)}
-${callLine}
+${srcLine}${agentLine ? "\n" + agentLine : ""}
 ${eventData.eventName} (${AgentTrio.eventLabel(eventData.eventType)})
 ${dateStr} • ${eventData.location} • ${eventData.guests} guests
 Budget: ${AgentTrio.formatINR(eventData.budget)}${eventData.requirements ? `\nRequirements: ${eventData.requirements}` : ""}
@@ -835,3 +917,13 @@ ${risks}${adv}
 ---
 Generated by Planora — The Agent Trio (Demo Mode, sample-generated locally)`;
 }
+
+/* ---------- Boot: restore last plan & guard mid-work refresh ---------- */
+window.addEventListener("beforeunload", (e) => {
+  if (workflowBusy) { e.preventDefault(); e.returnValue = ""; }
+});
+(function bootRestore() {
+  try {
+    if (restorePlanState()) showToast("📂 Last plan restored after refresh — open the Dashboard to review");
+  } catch (e) { /* corrupt state — silently start fresh */ }
+})();

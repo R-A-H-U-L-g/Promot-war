@@ -60,6 +60,8 @@ Promot-war/
 ```
 
 **Why this structure?** Simple and maintainable:
+- `tests/judges-acceptance.test.js` = 43 end-to-end DOM tests (run: `npm i jsdom && node tests/judges-acceptance.test.js`)
+- `JUDGES_REPORT.md` = full 5-judge evaluation: 10 bugs found & fixed, 86/100
 - `agents.js` = pure logic (testable separately, no UI code)
 - `app.js` = only handles clicks, animations and rendering
 - No build step, no npm, no API key — works 100% in the browser
