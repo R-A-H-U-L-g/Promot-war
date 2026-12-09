@@ -41,16 +41,58 @@ const store = {
   },
 };
 
+/* ---------- Typed DOM lookups ----------
+   The form fields and buttons are the only elements whose .value/.disabled are
+   meaningful, so they are looked up through accessors that say so. Plain $()
+   still returns HTMLElement|null; these add no runtime cost (same call, one
+   JSDoc cast) but let `npm run typecheck` verify the call sites. */
+
+/** @param {string} id @returns {HTMLInputElement|HTMLTextAreaElement|null} */
+function $field(id) { return /** @type {HTMLInputElement|HTMLTextAreaElement|null} */ ($(id)); }
+
+/** @param {string} id @returns {HTMLSelectElement|null} */
+function $select(id) { return /** @type {HTMLSelectElement|null} */ ($(id)); }
+
+/** @param {string} id @returns {HTMLButtonElement|null} */
+function $button(id) { return /** @type {HTMLButtonElement|null} */ ($(id)); }
+
+/** Narrow an event target before querying the DOM from it. @param {EventTarget|null} t */
+function asHtml(t) { return /** @type {HTMLElement|null} */ (t); }
+
+/**
+ * Nearest ancestor (or self) matching `selector`, typed as HTMLElement so the
+ * call sites can use .dataset / .blur / .value without lying about the element.
+ * @param {EventTarget|null} target
+ * @param {string} selector
+ * @returns {HTMLElement|null}
+ */
+function closestEl(target, selector) {
+  const el = asHtml(target);
+  return el ? /** @type {HTMLElement|null} */ (el.closest(selector)) : null;
+}
+
+/* ---------- Shared helper: ask for a Gemini key ----------
+   Three entry points (test connection, generate, regenerate) all needed the
+   same reveal-and-focus dance; they now share one implementation so the copy
+   cannot drift. */
+function askForGeminiKey(phrase) {
+  $("geminiKeyRow").hidden = false;
+  $("geminiKey").focus();
+  if (phrase) announce(phrase);
+  return phrase;
+}
+
 /* ---------- AI source helpers ---------- */
 const KEY_STORAGE = "planora.geminiKey";
 let storageWarned = false;
 let localConfig = {};
 
 function getAiMode() {
-  return (document.querySelector('input[name="aiSource"]:checked') || {}).value || "pollinations";
+  const picked = /** @type {HTMLInputElement|null} */ (document.querySelector('input[name="aiSource"]:checked'));
+  return (picked && picked.value) || "pollinations";
 }
 function getGeminiKey() {
-  const el = $("geminiKey");
+  const el = $field("geminiKey");
   return (el ? el.value : "").trim()
     || (store.get(KEY_STORAGE) || "").trim()
     || (localConfig.geminiKey || "");
@@ -61,16 +103,26 @@ function providerName(mode) {
 
 /* Load a gitignored local key file if present (dev convenience).
    On public deployments this 404s silently — visitors use the UI field. */
-if (typeof fetch === "function") fetch("js/config.local.json")
-  .then((r) => (r.ok ? r.json() : null))
-  .then((cfg) => {
-    if (cfg && cfg.geminiKey) {
-      localConfig = cfg;
-      log("system", `<span aria-hidden="true">🔑</span> Local Gemini key loaded from js/config.local.json (gitignored — never committed). Key value is not shown anywhere in the UI.`);
-      updateKeyStatus();
-    }
-  })
-  .catch(() => { /* no local config — perfectly normal */ });
+/* Dev convenience: a gitignored local key file. It 404s on public deploys, so
+   the probe is skipped when a key already exists (one fewer request for every
+   returning visitor) and the status line is refreshed by the settled promise
+   instead of a blind timer. */
+function probeLocalKeyConfig() {
+  if (typeof fetch !== "function") return Promise.resolve(false);
+  if (store.get(KEY_STORAGE) || ($field("geminiKey") && $field("geminiKey").value.trim())) return Promise.resolve(false);
+  return fetch("js/config.local.json", { cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((cfg) => {
+      if (cfg && cfg.geminiKey) {
+        localConfig = cfg;
+        log("system", `<span aria-hidden="true">🔑</span> Local Gemini key loaded from js/config.local.json (gitignored — never committed). Key value is not shown anywhere in the UI.`);
+        return true;
+      }
+      return false;
+    })
+    .catch(() => false);   /* no local config on a public deploy — normal */
+}
+probeLocalKeyConfig().finally(updateKeyStatus);
 
 /* ---------- Gemini daily-quota tracker ----------
    Google no longer publishes free-tier numbers (they show per project in
@@ -103,9 +155,9 @@ const liveCallsPerPlan = 3; // Mastermind + Workhorse + Devil's Advocate each ma
 // Restore a previously saved key + wire the key row
 (function initGeminiKey() {
   const saved = store.get(KEY_STORAGE);
-  if (saved) $("geminiKey").value = saved;
+  if (saved) $field("geminiKey").value = saved;
   $("geminiKey").addEventListener("input", (e) => {
-    const v = e.target.value.trim();
+    const v = /** @type {HTMLInputElement} */ (asHtml(e.target)).value.trim();
     if (v) store.set(KEY_STORAGE, v);
     else store.remove(KEY_STORAGE);
     localConfig = {}; // a manually entered key overrides the local config file
@@ -113,7 +165,7 @@ const liveCallsPerPlan = 3; // Mastermind + Workhorse + Devil's Advocate each ma
   });
   $("clearKeyBtn").addEventListener("click", () => {
     store.remove(KEY_STORAGE);
-    $("geminiKey").value = "";
+    $field("geminiKey").value = "";
     showToast("🔒 Gemini key removed from this browser");
     updateKeyStatus();
   });
@@ -134,7 +186,7 @@ function updateKeyStatus() {
     $("geminiKeyRow").querySelector(".field").appendChild(el);
   }
   if (getGeminiKey()) {
-    const fromFile = !($("geminiKey").value.trim() || store.get(KEY_STORAGE));
+    const fromFile = !($field("geminiKey").value.trim() || store.get(KEY_STORAGE));
     el.textContent = fromFile
       ? "✅ Active key auto-loaded from js/config.local.json (gitignored — not in the repo)."
       : "✅ Key active — stored only in this browser (localStorage).";
@@ -144,11 +196,11 @@ function updateKeyStatus() {
     el.style.color = "var(--warning-ink)";
   }
 }
-// re-check once the local config fetch settles
-setTimeout(updateKeyStatus, 300);
+/* removed: setTimeout(updateKeyStatus, 300) — the status line is now driven by
+   the probe promise itself, so it can no longer race the network */
 
 /* ---------- 🔌 Test connection button ---------- */
-const testBtn = $("testApiBtn"), testRes = $("testResult");
+const testBtn = $button("testApiBtn"), testRes = $("testResult");
 testBtn.addEventListener("click", async () => {
   const mode = getAiMode();
   testRes.hidden = false;
@@ -159,12 +211,10 @@ testBtn.addEventListener("click", async () => {
   }
   if (mode === "gemini" && !getGeminiKey()) {
     testRes.className = "test-res err";
-    testRes.textContent = "🔑 Paste your Gemini API key first (free at aistudio.google.com/apikey).";
-    $("geminiKeyRow").hidden = false;
-    $("geminiKey").focus();
+    testRes.textContent = askForGeminiKey("Paste your Gemini API key first (free at aistudio.google.com/apikey), or switch to Live AI without a key or Demo Mode.");
     return;
   }
-  testBtn.disabled = true;
+  /** @type {HTMLButtonElement} */ (testBtn).disabled = true;
   testRes.className = "test-res";
   testRes.textContent = "⏳ Pinging the live API from your browser…";
   try {
@@ -183,7 +233,7 @@ testBtn.addEventListener("click", async () => {
     testRes.className = "test-res err";
     testRes.textContent = `❌ Failed: ${err.message}. Generate will auto-fall-back to Demo Mode (labelled).`;
   }
-  testBtn.disabled = false;
+  /** @type {HTMLButtonElement} */ (testBtn).disabled = false;
 });
 
 function renderPlannerBanner() {
@@ -205,8 +255,8 @@ function renderPlannerBanner() {
 function setBusy(on) {
   const views = ["plannerView", "dashboardView"];
   views.forEach((v) => { const el = $(v); if (el) el.setAttribute("aria-busy", on ? "true" : "false"); });
-  const btn = $("generateBtn");
-  if (btn) { btn.disabled = !!on; btn.setAttribute("aria-disabled", on ? "true" : "false"); }
+  const btn = $button("generateBtn");
+  if (btn) { /** @type {HTMLButtonElement} */ (btn).disabled = !!on; btn.setAttribute("aria-disabled", on ? "true" : "false"); }
 }
 
 /* ---------- Screen-reader announcements ----------
@@ -225,6 +275,12 @@ function announce(message) {
   region.textContent = text === region.textContent ? text + "\u200B" : text;
 }
 
+/* JS-triggered scrolls have to read the same preference the CSS already honours:
+   a smooth `behavior` option ignores prefers-reduced-motion unless you ask. */
+function scrollBehavior() {
+  return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+}
+
 /* ---------- View switching ---------- */
 const VIEW_LABELS = { home: "Home", planner: "Event details form", dashboard: "Plan dashboard" };
 function showView(name, opts = {}) {
@@ -238,7 +294,7 @@ function showView(name, opts = {}) {
   });
   const skip = document.querySelector(".skip-link");
   if (skip) skip.setAttribute("href", "#" + name + "View");
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  window.scrollTo({ top: 0, behavior: scrollBehavior() });
   if (opts.focus !== false && visible) {
     visible.focus({ preventScroll: true });
     announce(VIEW_LABELS[name] + " shown.");
@@ -248,20 +304,21 @@ function showView(name, opts = {}) {
 // element does not always focus in every browser).
 document.querySelectorAll(".skip-link").forEach((link) => {
   link.addEventListener("click", () => {
-    const target = document.querySelector("main:not([hidden])");
-    if (target) { target.focus(); announce("Moved to main content."); }
+    // showView() keeps href pointed at the visible view; jump to that element.
+    const target = /** @type {HTMLElement|null} */ (document.getElementById((link.getAttribute("href") || "#main").slice(1)));
+    if (target) { target.focus({ preventScroll: true }); announce("Moved to main content."); }
   });
 });
 
 document.querySelectorAll("[data-nav]").forEach((el) => {
   el.addEventListener("click", (e) => {
     e.preventDefault();
-    const target = el.dataset.nav;
+    const target = /** @type {HTMLElement} */ (el).dataset.nav;
     if (target === "home") showView("home");
     else if (target === "create") showView("planner");
     else if (target === "dashboard-link") showView(currentPlan ? "dashboard" : "planner");
-    else if (target === "how") { showView("home"); setTimeout(() => $("howSection").scrollIntoView({ behavior: "smooth" }), 50); }
-    else if (target === "features") { showView("home"); setTimeout(() => $("featuresSection").scrollIntoView({ behavior: "smooth" }), 50); }
+    else if (target === "how") { showView("home"); setTimeout(() => $("howSection").scrollIntoView({ behavior: scrollBehavior() }), 50); }
+    else if (target === "features") { showView("home"); setTimeout(() => $("featuresSection").scrollIntoView({ behavior: scrollBehavior() }), 50); }
   });
 });
 
@@ -272,7 +329,7 @@ $("notifBtn").addEventListener("click", () => {
 
 /* ---------- Date defaults ---------- */
 (function initDate() {
-  const input = $("eventDate");
+  const input = /** @type {HTMLInputElement} */ ($("eventDate"));
   const today = new Date();
   input.min = today.toISOString().split("T")[0];
   const future = new Date(today); future.setDate(future.getDate() + 14);
@@ -326,13 +383,13 @@ function showToast(text) {
 /* ---------- Form validation ---------- */
 function readForm() {
   const data = {
-    eventName: $("eventName").value.trim(),
-    eventType: $("eventType").value,
-    date: $("eventDate").value,
-    location: $("eventLocation").value.trim(),
-    budget: parseInt($("budget").value, 10),
-    guests: parseInt($("guests").value, 10),
-    requirements: $("requirements").value.trim(),
+    eventName: $field("eventName").value.trim(),
+    eventType: $select("eventType").value,
+    date: $field("eventDate").value,
+    location: $field("eventLocation").value.trim(),
+    budget: parseInt($field("budget").value, 10),
+    guests: parseInt($field("guests").value, 10),
+    requirements: $field("requirements").value.trim(),
   };
   const errors = [];
   if (!data.eventName) errors.push("Please enter an event name.");
@@ -387,91 +444,122 @@ $("eventForm").addEventListener("submit", async (e) => {
    problem statement). Each agent degrades independently to local logic
    and is labelled in plan.liveCalls. The deterministic Devil's Advocate
    checks + revision loop ALWAYS run locally — that's the real gate. */
+/* ---------- The three-agent pipeline ----------
+   Each phase is one function that returns its outcome; generatePlan() only
+   orchestrates. The deterministic gate is intentionally NOT one of them — it
+   always runs locally, in every mode. */
+
+/** Quota failures carry machine-readable detail; everything else is its message. */
+function describeApiFailure(err) {
+  return err.quota
+    ? `quota exhausted (${err.quota.quotaId}, limit ${err.quota.quotaValue})`
+    : String(err && err.message ? err.message : err);
+}
+
+/** 1) Mastermind — live strategy call. Returns the steps, or null if unusable. */
+async function askMastermind(eventData, ctx, cb) {
+  cb.onPhase && cb.onPhase("mastermind", "start");
+  try {
+    const m = await LiveAI.mastermindDraft(eventData, ctx.opts);
+    ctx.liveCalls.mastermind = true;
+    cb.onPhase && cb.onPhase("mastermind", "done", null, m);
+    return m.steps;
+  } catch (err) {
+    cb.onPhase && cb.onPhase("mastermind", "fail", err);
+    return null;
+  } finally {
+    if (ctx.gemini) trackGeminiRequests(1); // Google counts failed requests too
+  }
+}
+
 async function generatePlan(eventData, mode, cb) {
   cb = cb || {};
   const live = mode !== "demo";
-  const gemini = mode === "gemini";
-  const opts = live ? { provider: mode, geminiKey: gemini ? getGeminiKey() : "" } : null;
-  const liveCalls = { mastermind: false, workhorse: false, devil: false };
+  const ctx = {
+    live,
+    gemini: mode === "gemini",
+    opts: live ? { provider: mode, geminiKey: mode === "gemini" ? getGeminiKey() : "" } : null,
+    liveCalls: { mastermind: false, workhorse: false, devil: false },
+  };
 
-  // 1) Mastermind — live strategy call
-  let steps = null;
-  if (live) {
-    cb.onPhase && cb.onPhase("mastermind", "start");
-    try {
-      const m = await LiveAI.mastermindDraft(eventData, opts);
-      steps = m.steps;
-      liveCalls.mastermind = true;
-      cb.onPhase && cb.onPhase("mastermind", "done", null, m);
-    } catch (err) {
-      cb.onPhase && cb.onPhase("mastermind", "fail", err);
-    }
-    if (gemini) trackGeminiRequests(1);
-  }
+  // 1) Mastermind
+  const steps = live ? await askMastermind(eventData, ctx, cb) : null;
 
   // 2) Workhorse — live plan draft (DEMO MODE NEVER TOUCHES THE NETWORK)
-  let plan;
-  if (!live) {
-    plan = AgentTrio.buildPlan(eventData);
-    plan.source = "demo";
-  } else {
-    cb.onPhase && cb.onPhase("workhorse", "start");
-    try {
-      const draft = await LiveAI.draftPlan(eventData, opts);
-      liveCalls.workhorse = true;
-      plan = {
-        eventData,
-        steps: steps || AgentTrio.Mastermind.breakTask(eventData),
-        schedule: draft.schedule,
-        budget: draft.budget,
-        checklist: draft.checklist,
-        source: "live-" + mode,
-        aiStats: draft.aiStats,
-      };
-      cb.onPhase && cb.onPhase("workhorse", "done", null, draft);
-    } catch (err) {
-      plan = AgentTrio.buildPlan(eventData);
-      if (steps) plan.steps = steps;
-      plan.source = "demo-fallback";
-      plan.fallbackReason = err.quota
-        ? `quota exhausted (${err.quota.quotaId}, limit ${err.quota.quotaValue})`
-        : err.message;
-      plan.fallbackMode = mode;
-      cb.onPhase && cb.onPhase("workhorse", "fail", err);
-    }
-    if (gemini) trackGeminiRequests(1); // Google counts failed requests against quota too
-  }
+  const plan = await askWorkhorse(eventData, mode, steps, ctx, cb);
 
   // 3) Deterministic quality gate — REAL local checks + revision loop, always
-  const rev = AgentTrio.runRevisions(plan);
+  const rev = AgentTrio.runRevisions(/** @type {Plan} */ (plan));
 
   // 4) Devil's Advocate — additional live risk audit (advisory layer)
-  if (live && rev.plan.source.startsWith("live")) {
-    cb.onPhase && cb.onPhase("devil", "start");
-    try {
-      const dv = await LiveAI.devilReview(eventData, rev.plan, rev.report, opts);
-      liveCalls.devil = true;
-      rev.report.liveFindings = dv.findings;
-      rev.report.liveModel = dv.model;
-      cb.onPhase && cb.onPhase("devil", "done", null, dv);
-    } catch (err) {
-      rev.report.liveFindings = null;
-      rev.report.liveError = err.quota
-        ? `quota exhausted (${err.quota.quotaId}, limit ${err.quota.quotaValue})`
-        : err.message;
-      cb.onPhase && cb.onPhase("devil", "fail", err);
-    }
-    if (gemini) trackGeminiRequests(1);
-  }
+  if (ctx.live && rev.plan.source.startsWith("live")) await askDevilAudit(eventData, rev, ctx, cb);
 
-  rev.plan.liveCalls = liveCalls;
-  if (live) {
-    const who = gemini ? "Google Gemini" : "Pollinations.ai";
-    rev.revisionLog.unshift(
-      `Live calls: ${liveCalls.mastermind ? "🧠✓" : "🧠✗"} Mastermind · ${liveCalls.workhorse ? "🛠️✓" : "🛠️✗"} Workhorse · ${liveCalls.devil ? "😈✓" : "😈✗"} Devil audit — via ${who}; deterministic checks ran locally.`
-    );
-  }
+  recordLiveCallLedger(rev, ctx);
   return { plan: rev.plan, report: rev.report, rounds: rev.rounds, revisionLog: rev.revisionLog };
+}
+
+/** 4) Devil's Advocate second opinion — advisory only; it never replaces the gate. */
+async function askDevilAudit(eventData, rev, ctx, cb) {
+  cb.onPhase && cb.onPhase("devil", "start");
+  try {
+    const dv = await LiveAI.devilReview(eventData, rev.plan, rev.report, ctx.opts);
+    ctx.liveCalls.devil = true;
+    rev.report.liveFindings = dv.findings;
+    rev.report.liveModel = dv.model;
+    cb.onPhase && cb.onPhase("devil", "done", null, dv);
+  } catch (err) {
+    rev.report.liveFindings = null;
+    rev.report.liveError = describeApiFailure(err);
+    cb.onPhase && cb.onPhase("devil", "fail", err);
+  } finally {
+    if (ctx.gemini) trackGeminiRequests(1);
+  }
+}
+
+/** Which agents really went to the network — written into the plan, not guessed. */
+function recordLiveCallLedger(rev, ctx) {
+  const lc = ctx.liveCalls;
+  rev.plan.liveCalls = lc;
+  if (!ctx.live) return;
+  const who = ctx.gemini ? "Google Gemini" : "Pollinations.ai";
+  rev.revisionLog.unshift(
+    `Live calls: ${lc.mastermind ? "🧠✓" : "🧠✗"} Mastermind · ${lc.workhorse ? "🛠️✓" : "🛠️✗"} Workhorse · ${lc.devil ? "😈✓" : "😈✗"} Devil audit — via ${who}; deterministic checks ran locally.`
+  );
+}
+
+/** 2) Workhorse — the full schedule/budget/checklist draft, with a labelled fallback. */
+async function askWorkhorse(eventData, mode, steps, ctx, cb) {
+  if (!ctx.live) {
+    const local = AgentTrio.buildPlan(eventData);
+    local.source = "demo";
+    return local;
+  }
+  cb.onPhase && cb.onPhase("workhorse", "start");
+  try {
+    const draft = await LiveAI.draftPlan(eventData, ctx.opts);
+    ctx.liveCalls.workhorse = true;
+    const plan = {
+      eventData,
+      steps: steps || AgentTrio.Mastermind.breakTask(eventData),
+      schedule: draft.schedule,
+      budget: draft.budget,
+      checklist: draft.checklist,
+      source: "live-" + mode,
+      aiStats: draft.aiStats,
+    };
+    cb.onPhase && cb.onPhase("workhorse", "done", null, draft);
+    return plan;
+  } catch (err) {
+    const fallback = AgentTrio.buildPlan(eventData);
+    if (steps) fallback.steps = steps;
+    fallback.source = "demo-fallback";
+    fallback.fallbackReason = describeApiFailure(err);
+    fallback.fallbackMode = mode;
+    cb.onPhase && cb.onPhase("workhorse", "fail", err);
+    return fallback;
+  } finally {
+    if (ctx.gemini) trackGeminiRequests(1);
+  }
 }
 
 /* Render Mastermind's steps with honest per-source badges */
@@ -501,75 +589,69 @@ async function runWorkflow(eventData) {
 }
 
 function resetWorkflowControls() {
-  const btn = $("generateBtn");
+  const btn = $button("generateBtn");
   workflowBusy = false;
-  if (btn) { btn.disabled = false; btn.querySelector(".btn-spinner").hidden = true; btn.querySelector(".btn-label").textContent = "Generate Event Plan →"; }
+  if (btn) { /** @type {HTMLButtonElement} */ (btn).disabled = false; /** @type {HTMLElement} */ (btn.querySelector(".btn-spinner")).hidden = true; btn.querySelector(".btn-label").textContent = "Generate Event Plan →"; }
   const sk = $("skeletonBox"); if (sk) sk.hidden = true;
   setBusy(false);
 }
 
-async function runWorkflowSteps(eventData) {
-  const btn = $("generateBtn");
-  const mode = getAiMode();
-  if (mode === "gemini" && !getGeminiKey()) {
-    const errBox = $("formError");
-    errBox.textContent = "🔑 Gemini mode needs an API key — paste your free AI Studio key (aistudio.google.com/apikey), or switch to 🌐 Live AI (no key) / 🧪 Demo Mode.";
-    errBox.hidden = false;
-    $("geminiKeyRow").hidden = false;
-    $("geminiKey").focus();
-    return;
-  }
-  if (workflowBusy) return; // no duplicate runs from impatient clicking
-  workflowBusy = true;
-  btn.disabled = true;
-  btn.querySelector(".btn-spinner").hidden = false;
+/* ---------- Workflow UI helpers (extracted from runWorkflowSteps) ---------- */
+
+/** Lock the controls and clear the stage before any agent starts. */
+function beginWorkflowUi(mode) {
+  const btn = $button("generateBtn");
+  /** @type {HTMLButtonElement} */ (btn).disabled = true;
+  /** @type {HTMLElement} */ (btn.querySelector(".btn-spinner")).hidden = false;
   btn.querySelector(".btn-label").textContent = mode === "demo" ? "Agents are working…" : "All 3 agents are calling the live AI…";
   $("skeletonBox").hidden = false;
-  setBusy(true);
   $("agentLog").innerHTML = "";
   $("stepsBox").hidden = true;
   ["mastermind", "workhorse", "devil"].forEach((a) => setStatus(a, "waiting", "Ready when you are."));
-  const providerLabel = mode === "gemini" ? "Gemini" : "Pollinations";
+  setBusy(true);
+}
 
-  // Kick off — the live calls themselves ARE the animation in live mode
-  setStatus("mastermind", "working", mode === "demo" ? "Understanding requirements & setting priorities…" : `🌐 Asking ${providerLabel} for strategy…`);
-  log("mastermind", `Received: <b>${esc(eventData.eventName)}</b> — ${esc(AgentTrio.eventLabel(eventData.eventType))} at ${esc(eventData.location)}, ${Number(eventData.guests) || 0} guests, budget ${AgentTrio.formatINR(eventData.budget)}.`);
-  if (mode === "demo") await wait(700);
+/**
+ * Turns generatePlan()'s phase callbacks into the agent cards + log narration.
+ * Demo mode has no callbacks worth narrating (there are no live calls), so the
+ * reporter returns immediately — that asymmetry is the honest picture.
+ */
+function makePhaseReporter(mode, providerLabel) {
+  return (agent, phase, err, info) => {
+    if (mode === "demo") return;
+    const api = providerName(mode);
+    if (phase === "start" && agent === "mastermind") {
+      log("mastermind", `Consulting <b>${api}</b> to break this event into steps…`);
+    } else if (phase === "done" && agent === "mastermind") {
+      log("mastermind", `Live strategy from <b>${info.model}</b>: <b>${info.steps.length} steps</b> with team assignments.`);
+      setStatus("mastermind", "approved", "🌐 Live strategy received");
+    } else if (phase === "fail" && agent === "mastermind") {
+      log("system", `⚠️ Mastermind live call failed (${esc(err.message)}) — deterministic local steps used (labelled).`);
+      setStatus("mastermind", "approved", "🧠 Local strategy (live failed)");
+    } else if (phase === "start" && agent === "workhorse") {
+      setStatus("workhorse", "working", `🌐 ${providerLabel} is drafting schedule + budget + checklist…`);
+      log("workhorse", `Requesting the full draft from <b>${api}</b> — can take 10–30 seconds…`);
+    } else if (phase === "fail" && agent === "workhorse") {
+      showToast("⚠️ Live API unreachable — Demo Mode used (labelled)");
+    } else if (phase === "start" && agent === "devil") {
+      setStatus("devil", "reviewing", `🌐 ${providerLabel} running a second-opinion risk audit…`);
+      log("devil", `Asking <b>${api}</b> for an extra risk audit on top of my checks…`);
+    } else if (phase === "fail" && agent === "devil") {
+      log("system", `⚠️ Devil live audit failed (${esc(err.message)}) — deterministic checks stand (they always ran).`);
+    }
+  };
+}
 
-  const started = Date.now();
-  const { plan, report, rounds, revisionLog } = await generatePlan(eventData, mode, {
-    onPhase: (agent, phase, err, info) => {
-      if (mode === "demo") return;
-      if (phase === "start" && agent === "mastermind") {
-        log("mastermind", `Consulting <b>${providerName(mode)}</b> to break this event into steps…`);
-      } else if (phase === "done" && agent === "mastermind") {
-        log("mastermind", `Live strategy from <b>${info.model}</b>: <b>${info.steps.length} steps</b> with team assignments.`);
-        setStatus("mastermind", "approved", "🌐 Live strategy received");
-      } else if (phase === "fail" && agent === "mastermind") {
-        log("system", `⚠️ Mastermind live call failed (${esc(err.message)}) — deterministic local steps used (labelled).`);
-        setStatus("mastermind", "approved", "🧠 Local strategy (live failed)");
-      } else if (phase === "start" && agent === "workhorse") {
-        setStatus("workhorse", "working", `🌐 ${providerLabel} is drafting schedule + budget + checklist…`);
-        log("workhorse", `Requesting the full draft from <b>${providerName(mode)}</b> — can take 10–30 seconds…`);
-      } else if (phase === "fail" && agent === "workhorse") {
-        showToast("⚠️ Live API unreachable — Demo Mode used (labelled)");
-      } else if (phase === "start" && agent === "devil") {
-        setStatus("devil", "reviewing", `🌐 ${providerLabel} running a second-opinion risk audit…`);
-        log("devil", `Asking <b>${providerName(mode)}</b> for an extra risk audit on top of my checks…`);
-      } else if (phase === "fail" && agent === "devil") {
-        log("system", `⚠️ Devil live audit failed (${esc(err.message)}) — deterministic checks stand (they always ran).`);
-      }
-    },
-  });
-
-  // Wrap up each agent's story with what ACTUALLY happened
+/** What the Workhorse really produced — worded from plan.source, never guessed. */
+async function narrateWorkhorseOutcome(plan, eventData, started) {
+  const taskCount = plan.checklist.reduce((n, g) => n + g.items.length, 0);
   if (plan.source.startsWith("live")) {
     const secs = Math.max(1, Math.round((Date.now() - started) / 1000));
-    log("workhorse", `Live draft arrived in <b>${secs}s</b> — I validated & normalised: <b>${plan.schedule.length} activities</b>, <b>${plan.budget.categories.length} categories</b> (exact ₹ total), <b>${plan.checklist.reduce((s, g) => s + g.items.length, 0)} tasks</b>.`);
+    log("workhorse", `Live draft arrived in <b>${secs}s</b> — I validated & normalised: <b>${plan.schedule.length} activities</b>, <b>${plan.budget.categories.length} categories</b> (exact ₹ total), <b>${taskCount} tasks</b>.`);
     setStatus("workhorse", "approved", "🌐 Live draft validated");
   } else if (plan.source === "demo-fallback") {
     log("system", `⚠️ Workhorse live call failed (${esc(plan.fallbackReason)}) — plan body built from <b>Demo Mode templates</b>, clearly labelled.`);
-    setStatus("mastermind", plan.liveCalls.mastermind ? "approved" : "approved", plan.liveCalls.mastermind ? "🌐 Live strategy received" : "🧠 Local strategy");
+    setStatus("mastermind", "approved", plan.liveCalls.mastermind ? "🌐 Live strategy received" : "🧠 Local strategy");
     setStatus("workhorse", "approved", "🧪 Local draft (live failed)");
   } else {
     setStatus("mastermind", "approved", "Steps ready. Over to you, Workhorse!");
@@ -578,15 +660,13 @@ async function runWorkflowSteps(eventData) {
     await wait(500);
     log("workhorse", `Splitting ${AgentTrio.formatINR(eventData.budget)} into <b>${plan.budget.categories.length} categories</b>…`);
     await wait(500);
-    log("workhorse", `Checklist ready with <b>${plan.checklist.reduce((s, g) => s + g.items.length, 0)} tasks</b>. Handing over to Devil's Advocate.`);
+    log("workhorse", `Checklist ready with <b>${taskCount} tasks</b>. Handing over to Devil's Advocate.`);
     setStatus("workhorse", "approved", "Draft complete. Please check it!");
   }
-  renderSteps(plan);
-  $("stepsBox").hidden = false;
-  await wait(400);
+}
 
-  // Devil's Advocate — deterministic checks that REALLY ran on the result
-  currentPlan = plan; currentReport = report;
+/** Deterministic findings first, then the advisory live audit — kept visibly separate. */
+async function narrateDevilReport(report) {
   const findings = [...report.issues, ...report.warnings];
   if (findings.length === 0) {
     log("devil", `I checked budget, overlaps, missing tasks, capacity & timelines — <b>no mistakes found!</b> ✅`);
@@ -595,7 +675,6 @@ async function runWorkflowSteps(eventData) {
   }
   await wait(700);
 
-  // Live audit findings (advisory layer) — narrate honestly
   if (report.liveFindings && report.liveFindings.length > 0) {
     log("devil", `🤖 ${esc(report.liveModel)} added a second-opinion audit — <b>${report.liveFindings.length} advisory findings</b> (see Risk Analysis):`);
     report.liveFindings.forEach((f) => log("devil", `🤖 <b>${esc(f.title)}</b> — ${esc(f.detail)} <em>→ ${esc(f.fix)}</em>`));
@@ -605,19 +684,55 @@ async function runWorkflowSteps(eventData) {
   } else if (report.liveError) {
     log("devil", `🤖 Live audit unavailable (${esc(report.liveError)}) — report relies on deterministic checks.`);
   }
+}
 
-  // Revision loop
-  if (rounds > 0) {
-    setStatus("devil", "issue", "Found issues! Sending back for revision…");
-    setStatus("workhorse", "working", "Revising the plan…");
-    log("system", `Devil's Advocate sent work back. Workhorse is revising (${rounds} round${rounds > 1 ? "s" : ""})…`);
-    await wait(900);
-    log("workhorse", `Revised! ${revisionLog.map(esc).join(" • ")}`);
-    setStatus("workhorse", "approved", "Revised. Ready for re-check!");
-    setStatus("devil", "reviewing", "Re-checking the revised plan…");
-    await wait(700);
-    log("devil", report.passed ? `Re-check complete — <b>all serious errors resolved!</b> ✅` : `Some issues remain. See Quality Check tab.`);
+/** The revision loop, narrated only when work was actually sent back. */
+async function narrateRevision(rounds, revisionLog, report) {
+  setStatus("devil", "issue", "Found issues! Sending back for revision…");
+  setStatus("workhorse", "working", "Revising the plan…");
+  log("system", `Devil's Advocate sent work back. Workhorse is revising (${rounds} round${rounds > 1 ? "s" : ""})…`);
+  await wait(900);
+  log("workhorse", `Revised! ${revisionLog.map(esc).join(" • ")}`);
+  setStatus("workhorse", "approved", "Revised. Ready for re-check!");
+  setStatus("devil", "reviewing", "Re-checking the revised plan…");
+  await wait(700);
+  log("devil", report.passed ? `Re-check complete — <b>all serious errors resolved!</b> ✅` : `Some issues remain. See Quality Check tab.`);
+}
+
+async function runWorkflowSteps(eventData) {
+  const btn = $button("generateBtn");
+  const mode = getAiMode();
+  if (mode === "gemini" && !getGeminiKey()) {
+    const errBox = $("formError");
+    errBox.textContent = askForGeminiKey("Gemini mode needs an API key — paste your free AI Studio key, or switch to Live AI (no key needed) or Demo Mode.");
+    errBox.hidden = false;
+    return;
   }
+  if (workflowBusy) return; // no duplicate runs from impatient clicking
+  workflowBusy = true;
+  beginWorkflowUi(mode);
+  const providerLabel = mode === "gemini" ? "Gemini" : "Pollinations";
+
+  // Kick off — the live calls themselves ARE the animation in live mode
+  setStatus("mastermind", "working", mode === "demo" ? "Understanding requirements & setting priorities…" : `🌐 Asking ${providerLabel} for strategy…`);
+  log("mastermind", `Received: <b>${esc(eventData.eventName)}</b> — ${esc(AgentTrio.eventLabel(eventData.eventType))} at ${esc(eventData.location)}, ${Number(eventData.guests) || 0} guests, budget ${AgentTrio.formatINR(eventData.budget)}.`);
+  if (mode === "demo") await wait(700);
+
+  const started = Date.now();
+  const { plan, report, rounds, revisionLog } = await generatePlan(eventData, mode, {
+    onPhase: makePhaseReporter(mode, providerLabel),
+  });
+
+  // Wrap up each agent's story with what ACTUALLY happened
+  await narrateWorkhorseOutcome(plan, eventData, started);
+  renderSteps(plan);
+  $("stepsBox").hidden = false;
+  await wait(400);
+
+  // Devil's Advocate — deterministic checks that REALLY ran on the result
+  currentPlan = plan; currentReport = report;
+  await narrateDevilReport(report);
+  if (rounds > 0) await narrateRevision(rounds, revisionLog, report);
 
   setStatus("devil", "approved", report.passed ? "Plan approved! 🎉" : "Check complete — see report.");
   log("system", `🎉 Final plan ready! Opening your dashboard…`);
@@ -628,8 +743,8 @@ async function runWorkflowSteps(eventData) {
   showView("dashboard");
   showToast("✅ Your checked plan is ready!");
 
-  btn.disabled = false;
-  btn.querySelector(".btn-spinner").hidden = true;
+  /** @type {HTMLButtonElement} */ (btn).disabled = false;
+  /** @type {HTMLElement} */ (btn.querySelector(".btn-spinner")).hidden = true;
   btn.querySelector(".btn-label").textContent = "Generate Event Plan →";
   workflowBusy = false;
   setBusy(false);
@@ -720,13 +835,21 @@ function attachScheduleEditing() {
   };
   list.addEventListener("focusout", commit);
   list.addEventListener("blur", commit, true);
+  list.addEventListener("focusin", (e) => {
+    const el = closestEl(e.target, "strong[contenteditable]");
+    if (el) /** @type {HTMLElement} */ (el).dataset.before = el.textContent || "";       // remember the starting value
+  });
   list.addEventListener("keydown", (e) => {
-    const el = e.target.closest("strong[contenteditable]");
-    if (el && e.key === "Enter") { e.preventDefault(); el.blur(); }
-    if (el && e.key === "Escape") { el.blur(); }            // cancel without saving
+    const el = closestEl(e.target, "strong[contenteditable]");
+    if (!el) return;
+    if (e.key === "Enter") { e.preventDefault(); el.blur(); }              // commit
+    if (e.key === "Escape") {                                            // cancel for real
+      el.textContent = el.dataset.before || el.textContent;              // blur will now
+      el.blur();                                                          // commit the old text
+    }
   });
   list.addEventListener("paste", (e) => {
-    if (!e.target.closest("strong[contenteditable]")) return;
+    if (!closestEl(e.target, "strong[contenteditable]")) return;
     e.preventDefault();
     const text = ((e.clipboardData || window.clipboardData).getData("text/plain") || "").slice(0, 80);
     document.execCommand("insertText", false, text);
@@ -741,7 +864,7 @@ function commitScheduleEdit(el) {
   if (!item) return;
   // textContent only — never innerHTML — so markup can never enter the plan
   const next = (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80);
-  if (!next || next === item.title) { renderSchedule(currentPlan.schedule); return; }
+  if (!next || next === item.title) { renderSchedule(currentPlan.schedule); return; }  // cancelled or unchanged
   item.title = next;
   currentReport = AgentTrio.DevilsAdvocate.checkPlan(currentPlan, currentPlan.eventData);
   renderSchedule(currentPlan.schedule);
@@ -805,7 +928,7 @@ function renderBudget(budget) {
   if (!$("budgetTable").dataset.wired) {
     $("budgetTable").dataset.wired = "1";
     $("budgetTable").addEventListener("change", (e) => {
-      const input = e.target.closest("input[data-cat]");
+      const input = /** @type {HTMLInputElement|null} */ (closestEl(e.target, "input[data-cat]"));
       if (!input || !currentPlan) return;
       applyBudgetEdit(input);
     });
@@ -860,7 +983,7 @@ function renderChecklist(checklist) {
   const eventDate = new Date(currentPlan.eventData.date + "T00:00:00");
   $("checklistGroups").innerHTML = checklist.map((group, gidx) => `
     <div class="check-group">
-      <h4>${esc(group.name)}</h4>
+      <h3>${esc(group.name)}</h3>
       ${group.items.map((item, idx) => {
         const deadline = new Date(eventDate); deadline.setDate(deadline.getDate() - item.deadlineDays);
         const dStr = deadline.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
@@ -878,8 +1001,9 @@ function renderChecklist(checklist) {
     </div>`).join("");
 
   function updateProgress() {
-    const all = document.querySelectorAll("#checklistGroups input[type=checkbox]");
-    const checked = document.querySelectorAll("#checklistGroups input:checked").length;
+    const all = /** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll("#checklistGroups input[type=checkbox]"));
+    let checked = 0;
+    for (const box of all) if (box.checked) checked++;   // one pass, one query
     // NB: no local named `pct` here — it would shadow the AgentTrio.pct helper
     const share = pct(all.length ? (checked / all.length) * 100 : 0);
     $("checkProgress").style.width = share + "%";
@@ -887,13 +1011,13 @@ function renderChecklist(checklist) {
     if (bar) bar.setAttribute("aria-valuenow", String(Math.round(share)));
     $("checkProgressText").textContent = `${Math.round(share)}% done (${checked}/${all.length})`;
     announce(`${Math.round(share)} percent of tasks complete, ${checked} of ${all.length}.`);
-    all.forEach((b) => b.closest(".check-item").classList.toggle("done", b.checked));
+    all.forEach((b) => /** @type {HTMLElement} */ (b.closest(".check-item")).classList.toggle("done", b.checked));
   }
   // delegated: survives every re-render, and no listener is ever attached twice
   if (!$("checklistGroups").dataset.wired) {
     $("checklistGroups").dataset.wired = "1";
     $("checklistGroups").addEventListener("change", (e) => {
-      const box = e.target.closest("input[type=checkbox][data-gidx]");
+      const box = /** @type {HTMLInputElement|null} */ (closestEl(e.target, "input[type=checkbox][data-gidx]"));
       if (!box || !currentPlan) return;
       const g = currentPlan.checklist[clampInt(box.dataset.gidx, 0, currentPlan.checklist.length - 1)];
       const item = g && g.items[clampInt(box.dataset.idx, 0, g.items.length - 1)];
@@ -924,7 +1048,7 @@ function renderQuality(report, revisionLog) {
   if (adv) {
     if (report.liveFindings && report.liveFindings.length > 0) {
       adv.hidden = false;
-      adv.innerHTML = `<h4><span class="ico" aria-hidden="true">🤖</span> Live AI second opinion — advisory (not deterministic checks)</h4>` +
+      adv.innerHTML = `<h3><span class="ico" aria-hidden="true">🤖</span> Live AI second opinion — advisory (not deterministic checks)</h3>` +
         report.liveFindings.map((f) => `
         <div class="risk-item warning">
           <strong>⚠️ ${esc(f.title)}</strong>
@@ -934,10 +1058,10 @@ function renderQuality(report, revisionLog) {
         `<p class="advisory-note">Audited by ${esc(report.liveModel)}. These are extra opinions from the live model — the deterministic checks above remain the actual quality gate.</p>`;
     } else if (report.liveFindings && report.liveFindings.length === 0) {
       adv.hidden = false;
-      adv.innerHTML = `<h4><span class="ico" aria-hidden="true">🤖</span> Live AI second opinion</h4><div class="risk-item ok"><strong>No additional risks found</strong> by ${esc(report.liveModel)} beyond the deterministic checks.</div>`;
+      adv.innerHTML = `<h3><span class="ico" aria-hidden="true">🤖</span> Live AI second opinion</h3><div class="risk-item ok"><strong>No additional risks found</strong> by ${esc(report.liveModel)} beyond the deterministic checks.</div>`;
     } else if (report.liveError) {
       adv.hidden = false;
-      adv.innerHTML = `<h4><span class="ico" aria-hidden="true">🤖</span> Live AI second opinion</h4><div class="risk-item warning"><strong>Live audit unavailable</strong> (${esc(report.liveError)}). This report is based on deterministic checks only — which always ran.</div>`;
+      adv.innerHTML = `<h3><span class="ico" aria-hidden="true">🤖</span> Live AI second opinion</h3><div class="risk-item warning"><strong>Live audit unavailable</strong> (${esc(report.liveError)}). This report is based on deterministic checks only — which always ran.</div>`;
     } else {
       adv.hidden = true;
       adv.innerHTML = "";
@@ -959,8 +1083,8 @@ function renderQuality(report, revisionLog) {
   }
 
   $("revisionLog").innerHTML = revisionLog.length
-    ? `<h4><span class="ico" aria-hidden="true">🔄</span> Revision History</h4><ul>${revisionLog.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`
-    : `<h4><span class="ico" aria-hidden="true">🔄</span> Revision History</h4><p style="color:var(--body)">No revisions needed — the first draft passed all checks.</p>`;
+    ? `<h3><span class="ico" aria-hidden="true">🔄</span> Revision History</h3><ul>${revisionLog.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`
+    : `<h3><span class="ico" aria-hidden="true">🔄</span> Revision History</h3><p style="color:var(--body)">No revisions needed — the first draft passed all checks.</p>`;
 }
 
 /* ---------- Sidebar tab switching ----------
@@ -990,12 +1114,12 @@ const tabsBar = $("dashTabs");
 if (tabsBar) {
   // one listener for the whole tablist instead of one per button
   tabsBar.addEventListener("click", (e) => {
-    const item = e.target.closest(".side-item");
+    const item = closestEl(e.target, ".side-item");
     if (item) setTab(item.dataset.tab);
   });
   tabsBar.addEventListener("keydown", (e) => {
     const keys = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
-    const current = document.activeElement;
+    const current = /** @type {HTMLElement|null} */ (document.activeElement);
     if (!current || !current.classList.contains("side-item")) return;
     let idx = PANELS.indexOf(current.dataset.tab);
     if (e.key === "Home") { idx = 0; }
@@ -1012,29 +1136,27 @@ function resetToOverview() { setTab("overview"); }
 
 /* Error-summary buttons jump to the field they describe. */
 $("formError").addEventListener("click", (e) => {
-  const btn = e.target.closest("button[data-focus]");
+  const btn = closestEl(e.target, "button[data-focus]");
   if (btn) { const el = $(btn.dataset.focus); if (el) el.focus(); }
 });
 
 /* ---------- Dashboard actions ---------- */
-const regenBtn = $("regenerateBtn");
+const regenBtn = $button("regenerateBtn");
 regenBtn.addEventListener("click", async () => {
   if (!currentPlan) return;
   const mode = getAiMode();
   if (mode === "gemini" && !getGeminiKey()) {
-    showToast("🔑 Add your Gemini key in the form first, or switch mode");
     showView("planner");
-    $("geminiKeyRow").hidden = false;
-    $("geminiKey").focus();
+    showToast(askForGeminiKey("Add your Gemini key in the event form first, or switch AI source."));
     return;
   }
-  regenBtn.disabled = true;
+  /** @type {HTMLButtonElement} */ (regenBtn).disabled = true;
   const original = regenBtn.textContent;
   regenBtn.textContent = mode === "demo" ? "⏳ Regenerating…" : "⏳ Live AI redrafting…";
   const { plan, report, revisionLog } = await generatePlan(currentPlan.eventData, mode);
   currentPlan = plan; currentReport = report;
   renderDashboard(plan, report, revisionLog);
-  regenBtn.disabled = false;
+  /** @type {HTMLButtonElement} */ (regenBtn).disabled = false;
   regenBtn.textContent = original;
   const srcLabel = {
     "live-pollinations": "🌐 Pollinations live AI",

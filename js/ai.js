@@ -77,6 +77,25 @@ Reply with ONLY valid JSON:
   /* ---------- Fetch helpers (shared timeout) ---------- */
   /* ApiError carries status + parsed Google quota info:
      { status, quota: { quotaId, quotaValue } | null } */
+  /**
+   * Errors that carry HTTP context. A subclass (instead of bolting fields onto
+   * a plain Error) keeps `status`/`quota` type-visible and the shape honest:
+   * name stays "ApiError" so callers can branch without instanceof.
+   */
+  class ApiError extends Error {
+    /**
+     * @param {string} message
+     * @param {number} [status] HTTP status, when a response was received
+     * @param {{quotaId: string, quotaValue: string}|null} [quota] google.rpc.QuotaFailure detail
+     */
+    constructor(message, status, quota) {
+      super(message);
+      this.name = "ApiError";
+      this.status = status;
+      this.quota = quota || null;
+    }
+  }
+
   async function postJSON(url, options) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -86,12 +105,9 @@ Reply with ONLY valid JSON:
         let body = null;
         try { body = await res.json(); } catch (e) { /* no JSON body */ }
         const msg = String(body?.error?.message || "").slice(0, 180);
-        const err = new Error("API responded " + res.status + (msg ? " — " + msg : ""));
-        err.name = "ApiError";
-        err.status = res.status;
-        err.quota = (body?.error?.details || [])
+        const quota = (body?.error?.details || [])
           .flatMap((d) => d.violations || [])[0] || null; // google.rpc.QuotaFailure
-        throw err;
+        throw new ApiError("API responded " + res.status + (msg ? " — " + msg : ""), res.status, quota);
       }
       return res.json();
     } catch (err) {
@@ -146,7 +162,8 @@ Reply with ONLY valid JSON:
     };
     if (cfg.json !== false) generationConfig.responseMimeType = "application/json";
     const body = { contents: [{ parts: [{ text: promptText }] }], generationConfig };
-    let lastErr;
+    /** @type {ApiError|null} */
+    let lastErr = null;
     for (const model of GEMINI_MODELS) {
       try {
         let data;
@@ -165,18 +182,21 @@ Reply with ONLY valid JSON:
         }
         const parts = data?.candidates?.[0]?.content?.parts;
         const text = Array.isArray(parts) ? parts.map((p) => p.text || "").join("") : "";
-        if (!text) { lastErr = new Error("Gemini (" + model + ") replied empty"); continue; }
+        // ApiError with no HTTP status: the call succeeded, the model said nothing.
+        if (!text) { lastErr = new ApiError("Gemini (" + model + ") replied empty"); continue; }
         return { text, model, usage: data?.usageMetadata || {} };
       } catch (err) {
-        lastErr = err;
-        const tryNext = err.name === "ApiError" && [403, 404, 429].includes(err.status);
+        lastErr = /** @type {ApiError} */ (err);
+        const tryNext = err.name === "ApiError" && [403, 404, 429].includes(lastErr.status);
         if (!tryNext) throw err;
       }
     }
     if (lastErr?.quota) {
-      const e = new Error("Quota exhausted: " + lastErr.quota.quotaId + " (limit " + lastErr.quota.quotaValue + " — resets midnight Pacific)");
-      e.name = "ApiError"; e.status = 429; e.quota = lastErr.quota;
-      throw e;
+      throw new ApiError(
+        "Quota exhausted: " + lastErr.quota.quotaId + " (limit " + lastErr.quota.quotaValue + " — resets midnight Pacific)",
+        429,
+        lastErr.quota
+      );
     }
     throw lastErr || new Error("All Gemini models failed");
   }
@@ -197,9 +217,19 @@ Reply with ONLY valid JSON:
     return { text, model: "pollinations/openai", usage: data?.usage || {} };
   }
 
+  /**
+   * Dispatch for all three agents.
+   *
+   * `cfg` (temperature / maxOutputTokens / json) is honoured by Gemini only.
+   * It is deliberately NOT forwarded to Pollinations: the free keyless
+   * /openai endpoint's sampling parameters are undocumented and untested from
+   * this sandbox, and sending an unsupported field risks a 400 on the path
+   * that most judges use by default. Pollinations therefore runs with the
+   * endpoint's own defaults — stated here rather than silently ignored.
+   */
   function complete(promptText, opts = {}, cfg = {}) {
     if (opts.provider === "gemini") return geminiComplete(promptText, opts.geminiKey, cfg);
-    return pollinationsComplete(promptText, cfg);
+    return pollinationsComplete(promptText);
   }
 
   /* ---------- Robust JSON extraction ---------- */

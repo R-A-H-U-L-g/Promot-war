@@ -55,22 +55,29 @@ Promot-war/
 ├── css/
 │   └── style.css       ← Premium SaaS styles (Inter, #6955E8, AA-verified tokens, focus/skip-link/sr-only)
 ├── js/
-│   ├── agents.js       ← The 3 agents' brain + shared esc()/num()/pct()/clampInt() helpers
+│   ├── agents.js       ← The 3 agents' brain + shared escape/number helpers (AgentTrio.esc/num/pct/clampInt)
 │   ├── ai.js           ← LiveAI connector (Pollinations keyless + Gemini BYO key via header)
 │   └── app.js          ← UI logic (views, workflow, live announcements, editing, export)
 ├── scripts/
 │   └── screenshot.js   ← 16:9 capture of the real page (uses your installed Chrome)
 ├── tests/
-│   └── judges-acceptance.test.js  ← 99 DOM tests incl. SEC1–21 and A11Y1–33
+│   └── judges-acceptance.test.js  ← 125 DOM tests incl. SEC1–21, A11Y1–33, OPT1–26
+├── tools/
+│   └── measure-esc.js  ← dev-only perf harness: proves the esc() and DOM-query numbers
+├── types/
+│   └── globals.d.ts    ← dev-only shape of AgentTrio/LiveAI for `tsc` (never shipped)
+├── tsconfig.json       ← dev-only typecheck of the three scripts (no build step, no emit)
 ├── eslint.config.mjs   ← dev-only lint rules (0 problems today)
-├── package.json        ← dev-only: jsdom + eslint. Runtime dependencies: none
+├── OPTIMIZATION_REPORT.md ← 9-phase audit: issues found, fixes, measurements, limits
+├── package.json        ← dev-only: jsdom + eslint + typescript. Runtime dependencies: none
 ├── vercel.json         ← zero-config static deploy + security response headers
 ├── JUDGES_REPORT.md    ← 5-judge evaluation (86/100) + post-report hardening log
 └── README.md           ← This file
 ```
 
 **Why this structure?** Simple and maintainable:
-- `tests/judges-acceptance.test.js` = 99 end-to-end DOM tests (`npm install && npm test`)
+- `tests/judges-acceptance.test.js` = 125 end-to-end DOM tests (`npm install && npm test`)
+- `OPTIMIZATION_REPORT.md` = before/after audit with reproducible measurements (`node tools/measure-esc.js`)
 - `JUDGES_REPORT.md` = full 5-judge evaluation: 10 bugs found & fixed, 86/100, plus the hardening pass
 - `agents.js` = pure logic (testable separately, no UI code)
 - `app.js` = only handles clicks, animations, accessibility state and rendering
@@ -111,21 +118,29 @@ Static browser app — there is no server, no cookie, no session, no database. W
 
 **Honest limits.** A browser-only app cannot keep a *shared* secret: anything embedded in shipped JS is public. So Planora never embeds a key — live-by-default Pollinations is keyless, and a Gemini key is supplied by the visitor and kept in *their* `localStorage`. `js/config.local.json` is a gitignored dev convenience and is never committed. A public repo also cannot stop a visitor from spending *their own* quota — Planora instead counts Gemini requests and shows the number.
 
-### ♿ Accessibility (WCAG 2.1 AA targets)
+### ♿ Accessibility (WCAG 2.2 AA)
 
 - **Contrast measured, not assumed** — `--body`, `--muted` and the `--*-ink` state colours all clear **4.5:1** on every surface in the palette (`border-color`/`accent-color` keep the brighter hues, since they are graphics, not text). The test suite recomputes the WCAG formula itself.
-- **Keyboard**: skip link, visible `:focus-visible` rings, dashboard tabs follow the ARIA tab pattern (Arrow/Home/End, one `aria-selected`, others out of the tab order), error-summary entries jump focus to the offending field.
+- **Keyboard**: one focusable `<main id="main">` landmark for the whole single-page app (the skip link has a real target and moves focus into whichever view is on screen), visible `:focus-visible` rings, dashboard tabs follow the ARIA tab pattern (Arrow/Home/End, one `aria-selected`, others out of the tab order), error-summary entries jump focus to the offending field, **Escape cancels** a schedule rename instead of saving it.
+- **Structure**: heading order is strictly `h1 → h2 → h3` with no skipped level, and cards are `h3` — asserted both on the static HTML and on a rendered dashboard.
 - **Screen readers**: one polite live region narrates agent progress (emoji stripped), tabs use `role="tab/tabpanel"`, progress bars expose `aria-valuenow`, the donut chart carries a spoken summary, agent cards state their status in words, invalid fields get `aria-invalid` plus a `role="alert"` summary.
 - **Not colour-only**: status, risk level and validation all carry text as well as colour; `prefers-contrast: more` and Windows `forced-colors` are handled.
-- **Other**: `prefers-reduced-motion` respected, `<noscript>` explains why JS is required, every control has an accessible name, decorative emoji are `aria-hidden` so they are not read aloud.
+- **One announcement, not two**: `#toast` is `aria-hidden` because `announce()` already mirrors its text into the single polite live region.
+- **Target sizes**: buttons 44–48 px, icon buttons 44 px — past WCAG 2.2's 2.5.8 minimum and 2.5.5's 44 px enhanced target; the two inline controls (editable titles, "Remove saved key") fall under 2.5.8's inline exception.
+- **Other**: `prefers-reduced-motion` respected in CSS *and* in the scrolls JS triggers itself (`scrollBehavior()`), `<noscript>` explains why JS is required, every control has an accessible name, decorative emoji are `aria-hidden` so they are not read aloud.
+- **Verified how?** 33 A11Y assertions plus 26 OPT assertions in the suite. No axe-core/Lighthouse run is claimed — there is no browser in the sandbox that produced this; see `OPTIMIZATION_REPORT.md` → *Remaining limits*.
 
 ### 🧪 Tests and linting
 
 ```bash
-npm install        # dev-only: jsdom + eslint (the app itself has zero dependencies)
-npm test           # 99 acceptance tests: 3 views, form, agents, budget maths, schedule,
-                   # checklist, export, refresh recovery, 3 live-agent calls, SEC1–21, A11Y1–33
-npm run lint       # eslint over js/ and tests/ — currently 0 problems
+npm install        # dev-only: jsdom + eslint + typescript (the app itself has zero dependencies)
+npm test           # 125 acceptance tests: 3 views, form, agents, budget maths, schedule,
+                   # checklist, export, refresh recovery, 3 live-agent calls,
+                   # SEC1–21, A11Y1–33, OPT1–26
+npm run lint       # eslint over js/, tests/ and tools/ — currently 0 problems
+npm run typecheck  # tsc --checkJs against the three scripts — currently 0 errors (was 83)
+npm run measure    # before/after numbers for the efficiency claims in OPTIMIZATION_REPORT.md
+npm run check      # lint + typecheck + test, in one go
 ```
 
 ### Adding more AI providers

@@ -60,8 +60,11 @@
   </div>
 </header>
 
+ <!-- single page landmark: the skip link targets #main; views below switch by [hidden] -->
+<main id="main" tabindex="-1">
+
 <!-- ================= VIEW: HOME / LANDING ================= -->
-<main id="homeView">
+  <div id="homeView">
   <section class="hero">
     <div class="hero-inner">
       <div class="hero-copy">
@@ -139,12 +142,12 @@
     <div class="section-inner">
       <h2>Everything you need to plan with confidence</h2>
       <div class="features-grid">
-        <div class="feature"><h4><span class="ico" aria-hidden="true">🕒</span> Smart Schedule</h4><p>Timeline with start/end times, assigned teams and automatic overlap detection.</p></div>
-        <div class="feature"><h4><span class="ico" aria-hidden="true">💰</span> Smart Budget</h4><p>7-category breakdown with donut chart, progress bars and overspend warnings.</p></div>
-        <div class="feature"><h4><span class="ico" aria-hidden="true">✅</span> Smart Checklist</h4><p>Priorities, deadlines, assignees and live completion progress.</p></div>
-        <div class="feature"><h4><span class="ico" aria-hidden="true">😈</span> Quality Control</h4><p>Every plan is reviewed for budget, timing, capacity and missing-task risks.</p></div>
-        <div class="feature"><h4><span class="ico" aria-hidden="true">✏️</span> Fully Editable</h4><p>Edit budget amounts and schedule items, then re-validate instantly.</p></div>
-        <div class="feature"><h4><span class="ico" aria-hidden="true">⬇️</span> Export Ready</h4><p>Print to PDF or download your plan as a text file anytime.</p></div>
+        <div class="feature"><h3><span class="ico" aria-hidden="true">🕒</span> Smart Schedule</h3><p>Timeline with start/end times, assigned teams and automatic overlap detection.</p></div>
+        <div class="feature"><h3><span class="ico" aria-hidden="true">💰</span> Smart Budget</h3><p>7-category breakdown with donut chart, progress bars and overspend warnings.</p></div>
+        <div class="feature"><h3><span class="ico" aria-hidden="true">✅</span> Smart Checklist</h3><p>Priorities, deadlines, assignees and live completion progress.</p></div>
+        <div class="feature"><h3><span class="ico" aria-hidden="true">😈</span> Quality Control</h3><p>Every plan is reviewed for budget, timing, capacity and missing-task risks.</p></div>
+        <div class="feature"><h3><span class="ico" aria-hidden="true">✏️</span> Fully Editable</h3><p>Edit budget amounts and schedule items, then re-validate instantly.</p></div>
+        <div class="feature"><h3><span class="ico" aria-hidden="true">⬇️</span> Export Ready</h3><p>Print to PDF or download your plan as a text file anytime.</p></div>
       </div>
     </div>
   </section>
@@ -153,10 +156,10 @@
     <p><strong>Planora — The Agent Trio</strong> • Simple enough for first-time users, smart enough for hackathon judges.</p>
     <p class="footer-note">Two modes, always labelled: <b><span class="ico" aria-hidden="true">🌐</span> Live AI</b> (free Pollinations.ai API) or <b><span class="ico" aria-hidden="true">🧪</span> Demo Mode</b> (local templates). We never pretend a mock response came from a live model.</p>
   </footer>
-</main>
+  </div>
 
 <!-- ================= VIEW: PLANNER (FORM + AGENTS) ================= -->
-<main id="plannerView" hidden>
+  <div id="plannerView" hidden>
   <div class="container">
     <button class="back-link" data-nav="home">← Back to Home</button>
     <div class="page-head">
@@ -307,10 +310,10 @@
       </div>
     </section>
   </div>
-</main>
+  </div>
 
 <!-- ================= VIEW: DASHBOARD (SIDEBAR LAYOUT) ================= -->
-<main id="dashboardView" hidden>
+  <div id="dashboardView" hidden>
   <div class="dashboard-layout">
     <!-- Sidebar -->
     <aside class="sidebar" aria-label="Plan sections">
@@ -399,9 +402,13 @@
       </section>
     </div>
   </div>
-</main>
+  </div>
 
-<div id="toast" class="toast" hidden></div>
+<!-- aria-hidden: showToast() mirrors this text into #liveStatus, so announcing it
+     twice would speak every toast twice. -->
+</main><!-- /#main -->
+
+<div id="toast" class="toast" hidden aria-hidden="true"></div>
 
 <script src="js/agents.js"></script>
 <script src="js/ai.js"></script>

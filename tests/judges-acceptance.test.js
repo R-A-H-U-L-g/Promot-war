@@ -494,11 +494,137 @@ const auditDraft = { findings: [{ severity: "medium", title: "Noise permission f
   t("A11Y29 agent narration reaches the live region", wLive.document.getElementById("liveStatus").textContent.length > 24);
   t("A11Y30 the view reports busy state, then releases it", wLive.document.getElementById("plannerView").getAttribute("aria-busy") === "false" && wLive.document.getElementById("generateBtn").getAttribute("aria-disabled") === "false" && !wLive.document.getElementById("generateBtn").disabled);
   t("A11Y31 agent cards name their status in text, not colour alone", /Approved/i.test(wLive.document.getElementById("card-mastermind").getAttribute("aria-label") || "") && /Approved/.test(wLive.document.getElementById("status-mastermind").textContent));
-  t("A11Y32 exactly one <main> is exposed at a time", (() => {
-    const visible = Array.from(wLive.document.querySelectorAll("main")).filter((m) => !m.hidden);
-    return visible.length === 1 && visible[0].id === "dashboardView";
+  t("A11Y32 the dashboard view is the visible content region", (() => {
+    const views = ["homeView", "plannerView", "dashboardView"].map((id) => wLive.document.getElementById(id));
+    return views.every(Boolean) && views.filter((v) => !v.hidden).length === 1 && !wLive.document.getElementById("dashboardView").hidden;
   })());
   t("A11Y33 no-JS visitors get an explanation instead of a blank screen", /<noscript>[\s\S]*JavaScript[\s\S]*<\/noscript>/.test(HTML));
+
+
+  /* ---------- OPT: hardening-pass regressions (code quality / a11y / efficiency) ---------- */
+  const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'\\])\/\/.*$/gm, "$1");
+  const APP_CODE = stripComments(fs.readFileSync(path.join(REPO, "js/app.js"), "utf8"));
+  const APP_SRC = fs.readFileSync(path.join(REPO, "js/app.js"), "utf8");
+  // static (unscripted) DOM: what assistive tech sees before any plan exists
+  const doc = new JSDOM(HTML.replace(/<script[^>]*><\/script>/g, "")).window.document;
+  const AGENTS_SRC = fs.readFileSync(path.join(REPO, "js/agents.js"), "utf8");
+
+  // OPT1 — one page landmark, and it is the skip-link target.
+  const mains = doc.querySelectorAll("main");
+  t("OPT1 exactly one <main> landmark in the document", mains.length === 1);
+  t("OPT2 the skip link resolves to a real element in every view", (() => {
+    const ids = Array.from(doc.querySelectorAll('.skip-link')).map((a) => (a.getAttribute("href") || "").slice(1));
+    return ids.length > 0 && ids.every((id) => id === "main" || doc.getElementById(id) !== null);
+  })());
+  t("OPT3 the single landmark is focusable so skip can move focus into it", (() => {
+    const m = doc.querySelector("main");
+    return m.id === "main" && m.getAttribute("tabindex") === "-1";
+  })());
+
+  // OPT4 — heading order: no level may be skipped, static or rendered.
+  const levels = (root) => Array.from(root.querySelectorAll("h1,h2,h3,h4,h5,h6")).map((h) => Number(h.tagName[1]));
+  const noSkip = (arr) => arr.every((v, i) => i === 0 || v <= arr[i - 1] + 1);
+  t("OPT4 static page has no skipped heading level", noSkip(levels(doc)));
+  const liveLevels = levels(wLive.document.getElementById("dashboardView"));
+  t("OPT5 rendered dashboard has no skipped heading level", liveLevels.length > 4 && noSkip(liveLevels));
+  t("OPT6 feature/check cards are h3 (no h2-to-h4 jump)", !/h4/.test(HTML.replace(/<!--[\s\S]*?-->/g, "")));
+
+  // OPT7 — the toast must not be announced twice: it is aria-hidden and the text
+  // is mirrored into the single live region.
+  t("OPT7 toast is hidden from AT and mirrored to #liveStatus", (() => {
+    const toast = doc.getElementById("toast");
+    return toast.getAttribute("aria-hidden") === "true" && !!doc.getElementById("liveStatus");
+  })());
+  wLive.document.getElementById("liveStatus").textContent = "";
+  wLive.eval('showToast("Opt regression toast", "info")');
+  t("OPT8 showToast puts the message in the live region", /Opt regression toast/.test(wLive.document.getElementById("liveStatus").textContent));
+
+  // OPT9/10 — Escape must CANCEL a contenteditable rename (focusout commits, so the
+  // value has to be restored first; a bare blur() would silently save it).
+  const sched = wLive.document.querySelector('#scheduleList strong[contenteditable]');
+  t("OPT9 schedule titles are editable with an original value remembered", !!sched);
+  const original = sched.textContent;
+  sched.dispatchEvent(new wLive.Event("focusin", { bubbles: true }));
+  sched.textContent = "SABOTAGED TITLE";
+  sched.dispatchEvent(new wLive.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  t("OPT10 Escape restores the old title instead of committing the edit", sched.textContent === original);
+
+  // OPT11 — no timer race left in the key-status path.
+  t("OPT11 no setTimeout race around updateKeyStatus", !/setTimeout\(\s*updateKeyStatus/.test(APP_CODE));
+  t("OPT12 the local key probe is awaited and releases the UI", /probeLocalKeyConfig\(\)[\s\S]{0,200}finally/.test(APP_SRC));
+
+  // OPT13 — one Gemini-key prompt implementation, reused (was copy-pasted 3x).
+  const promptDefs = (APP_SRC.match(/function askForGeminiKey\(/g) || []).length;
+  const promptCalls = (APP_CODE.match(/askForGeminiKey\(/g) || []).length - 1; // minus the declaration
+  t("OPT13 askForGeminiKey is defined once and reused", promptDefs === 1 && promptCalls >= 3);
+  t("OPT14 API-failure wording comes from one helper", (APP_SRC.match(/function describeApiFailure\(/g) || []).length === 1 && /quota exhausted|Quota exhausted/.test(APP_SRC) && (APP_SRC.match(/describeApiFailure\(/g) || []).length >= 3);
+
+  // OPT15 — dead code removed: the `.view` class never existed, so that reset loop
+  // was a silent no-op.
+  t("OPT15 no dead .view selectors remain", !APP_SRC.includes('.view")') && !APP_SRC.includes(".view.active"));
+
+  // OPT16 — complexity fence: the two functions that used to sprawl stay small.
+  const fnLines = (src, name) => {
+    const start = src.indexOf("function " + name + "(");
+    if (start < 0) return Infinity;
+    const end = src.indexOf("\n}", start);
+    return (src.slice(start, end).match(/\n/g) || []).length + 1;
+  };
+  t("OPT16 runWorkflowSteps stays under 70 lines", fnLines(APP_SRC, "runWorkflowSteps") <= 70);
+  t("OPT17 generatePlan stays under 70 lines", fnLines(APP_SRC, "generatePlan") <= 70);
+  t("OPT18 no dead ternary left in the devil narration", !/\?\s*"approved"\s*:\s*"approved"/.test(APP_SRC));
+
+  // OPT19/20 — the shared helpers keep their XSS/number behaviour after renaming
+  // their declarations (public AgentTrio keys are unchanged).
+  const escCases = [["<b>x</b>", "&lt;b&gt;x&lt;/b&gt;"], ['a"b', "a&quot;b"], ["a'b", "a&#39;b"], ["a&b", "a&amp;b"], [null, ""], [undefined, ""], [7, "7"], ["", ""]];
+  t("OPT19 esc output is byte-identical to the reference for hostile input", escCases.every(([i, o]) => wLive.AgentTrio.esc(i) === o));
+  t("OPT19b no raw angle bracket or quote survives esc()", (() => {
+    const nasty = '<img src=x onerror="alert(1)"> & <script>';
+    const out = wLive.AgentTrio.esc(nasty);
+    return !/[<>"]/.test(out) && /&lt;img/.test(out) && /&quot;/.test(out);
+  })());
+  t("OPT20 num/pct/clampInt clamp and coerce without NaN leaking", wLive.AgentTrio.num("abc", 5) === 5 && wLive.AgentTrio.pct("999") === 100 && wLive.AgentTrio.pct(-4) === 0 && wLive.AgentTrio.clampInt("7.9", 1, 5) === 5 && wLive.AgentTrio.clampInt(NaN, 2, 9) === 2);
+
+  // OPT21 — agents.js must not lean on globals owned by other files: load it
+  // alone in a bare VM context and exercise the helpers there.
+  t("OPT21 agents.js is self-contained (no cross-file globals)", (() => {
+    const vm = require("vm");
+    const ctx = { window: {} };
+    vm.createContext(ctx);
+    vm.runInContext(AGENTS_SRC, ctx);
+    const A = ctx.window.AgentTrio;
+    return !!A && A.esc("<b>&</b>") === "&lt;b&gt;&amp;&lt;/b&gt;" && A.pct("50") === 50 && A.num(null, 3) === 3 && A.clampInt(9, 0, 4) === 4;
+  })());
+
+  // OPT22 — returning visitors with a stored key cost zero extra requests.
+  const wProbe = boot(() => { throw new Error("network"); });
+  let probeCalls = 0;
+  wProbe.fetch = (u) => { if (String(u).includes("config.local.json")) probeCalls++; return Promise.resolve({ ok: false, json: async () => null }); };
+  wProbe.localStorage.setItem("planora.geminiKey", "AIzaTESTkeyskipnetworkprobe1234567890");
+  const probeSkipped = await wProbe.eval("probeLocalKeyConfig()");
+  t("OPT22 local key probe is skipped when a key is already stored", probeSkipped === false && probeCalls === 0);
+  wProbe.localStorage.removeItem("planora.geminiKey");
+  const probeRan = await wProbe.eval("probeLocalKeyConfig()");
+  t("OPT23 the probe still runs once when no key is stored", probeCalls === 1 && typeof probeRan === "boolean");
+  wProbe.close();
+
+  // OPT24 — prefers-reduced-motion must reach the JS-triggered scrolls too.
+  t("OPT24 no hard-coded smooth scroll survives in code", !/behavior:\s*"smooth"/.test(APP_CODE) && /scrollBehavior\(\)/.test(APP_CODE));
+
+  // OPT25-26 — measured: the hoisted escape map must not regress in throughput.
+  const bench = (() => {
+    const A = wLive.AgentTrio, samples = [];
+    const input = '<div class="x" data-y="a' + String.fromCharCode(39) + 'b">&</div> 4'.repeat(4);
+    for (let run = 0; run < 3; run++) {
+      const t0 = Date.now();
+      let acc = 0;
+      for (let i = 0; i < 60000; i++) acc += A.esc(input).length;
+      samples.push(Date.now() - t0);
+      if (!acc) throw new Error("unreachable");
+    }
+    return Math.min.apply(null, samples);
+  })();
+  t("OPT26 esc() throughput stays under the 400ms/60k-calls budget (" + bench + "ms)", bench < 400);
 
   console.log("\n================ JUDGES' ACCEPTANCE SUITE ================");
   console.log(results.join("\n"));
