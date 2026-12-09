@@ -142,7 +142,7 @@
     </div>
 
     <div class="demo-banner live" id="bannerPlanner">
-      <strong>🌐 Live AI selected</strong> — Your event details (only the form fields) are sent to the free Pollinations.ai API from your browser. If it's unreachable, Planora automatically falls back to Demo Mode and labels it clearly.
+      <strong>🌐 Live AI selected</strong> — All three agents (Mastermind, Workhorse, Devil's Advocate) make their own real calls to the free Pollinations.ai API from your browser. If any call fails, that agent falls back to local logic and it's labelled.
     </div>
 
     <!-- Form -->
@@ -325,9 +325,9 @@
         <div class="card">
           <h2 class="card-title">AI Agent Status</h2>
           <div class="agent-status-row">
-            <div class="agent-status"><span class="agent-icon lavender"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2A5.5 5.5 0 0 0 4 7.5c0 1.2.4 2.3 1 3.2A5.5 5.5 0 0 0 4 16.5 5.5 5.5 0 0 0 9.5 22c.8 0 1.5-.2 2.1-.5V2.5A5.4 5.4 0 0 0 9.5 2z"/><path d="M14.5 2A5.5 5.5 0 0 1 20 7.5c0 1.2-.4 2.3-1 3.2a5.5 5.5 0 0 1 1 5.8A5.5 5.5 0 0 1 14.5 22c-.8 0-1.5-.2-2.1-.5V2.5c.6-.3 1.3-.5 2.1-.5z"/></svg></span><div><strong>Mastermind</strong><small>Strategic Planner</small></div><span class="status approved">Approved ✓</span></div>
-            <div class="agent-status"><span class="agent-icon blue"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span><div><strong>Workhorse</strong><small>Execution Specialist</small></div><span class="status approved">Approved ✓</span></div>
-            <div class="agent-status"><span class="agent-icon orange"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg></span><div><strong>Devil's Advocate</strong><small>Risk & Quality Checker</small></div><span class="status approved">Approved ✓</span></div>
+            <div class="agent-status"><span class="agent-icon lavender"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2A5.5 5.5 0 0 0 4 7.5c0 1.2.4 2.3 1 3.2A5.5 5.5 0 0 0 4 16.5 5.5 5.5 0 0 0 9.5 22c.8 0 1.5-.2 2.1-.5V2.5A5.4 5.4 0 0 0 9.5 2z"/><path d="M14.5 2A5.5 5.5 0 0 1 20 7.5c0 1.2-.4 2.3-1 3.2a5.5 5.5 0 0 1 1 5.8A5.5 5.5 0 0 1 14.5 22c-.8 0-1.5-.2-2.1-.5V2.5c.6-.3 1.3-.5 2.1-.5z"/></svg></span><div><strong>Mastermind</strong><small>Strategic Planner</small></div><span class="status approved" id="chip-mastermind">Approved ✓</span></div>
+            <div class="agent-status"><span class="agent-icon blue"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span><div><strong>Workhorse</strong><small>Execution Specialist</small></div><span class="status approved" id="chip-workhorse">Approved ✓</span></div>
+            <div class="agent-status"><span class="agent-icon orange"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg></span><div><strong>Devil's Advocate</strong><small>Risk & Quality Checker</small></div><span class="status approved" id="chip-devil">Approved ✓</span></div>
           </div>
         </div>
       </section>
@@ -370,6 +370,7 @@
         <h2 class="card-title">😈 Risk Analysis — Quality Control Report</h2>
         <p class="card-sub">Every check below actually ran on your plan. If issues were found, Workhorse revised them and the plan was re-checked.</p>
         <div id="riskReport"></div>
+        <div id="advisoryBox" hidden></div>
         <div id="revisionLog" class="revision-log"></div>
       </section>
     </div>
