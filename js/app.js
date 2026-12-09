@@ -178,6 +178,13 @@ const liveCallsPerPlan = 3; // Mastermind + Workhorse + Devil's Advocate each ma
 })();
 
 /* Small status line under the key field (shows local-config detection) */
+/* The status line has exactly three renderable states (none / stored / file), so
+   it is rewritten only when the state actually changes. Without this, typing a
+   34-character API key wrote textContent + style on every keystroke:
+   78 DOM mutations -> 2, measured by tools/measure-dom.js (stable across runs),
+   same visible result, and the key is still persisted synchronously (SEC13). */
+let keyStatusState = "";
+
 function updateKeyStatus() {
   let el = $("keyStatus");
   if (!el) {
@@ -185,8 +192,13 @@ function updateKeyStatus() {
     el.id = "keyStatus";
     $("geminiKeyRow").querySelector(".field").appendChild(el);
   }
-  if (getGeminiKey()) {
-    const fromFile = !($field("geminiKey").value.trim() || store.get(KEY_STORAGE));
+  const hasKey = !!getGeminiKey();
+  // "file" = the key came from the gitignored local config, not from the field
+  const fromFile = hasKey && !($field("geminiKey").value.trim() || store.get(KEY_STORAGE));
+  const state = !hasKey ? "none" : fromFile ? "file" : "stored";
+  if (state === keyStatusState) return;          // nothing visible would change
+  keyStatusState = state;
+  if (hasKey) {
     el.textContent = fromFile
       ? "✅ Active key auto-loaded from js/config.local.json (gitignored — not in the repo)."
       : "✅ Key active — stored only in this browser (localStorage).";

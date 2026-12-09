@@ -611,7 +611,27 @@ const auditDraft = { findings: [{ severity: "medium", title: "Noise permission f
   // OPT24 — prefers-reduced-motion must reach the JS-triggered scrolls too.
   t("OPT24 no hard-coded smooth scroll survives in code", !/behavior:\s*"smooth"/.test(APP_CODE) && /scrollBehavior\(\)/.test(APP_CODE));
 
-  // OPT25-26 — measured: the hoisted escape map must not regress in throughput.
+  // OPT25 — the key-status line must not be rewritten on every keystroke.
+  t("OPT25 status line is state-cached, not keystroke-cached", (() => {
+    const w25 = boot(() => { throw new Error("no network"); });
+    w25.eval("updateKeyStatus()");                 // create the element, state = none
+    const el = w25.document.getElementById("keyStatus");
+    let writes = 0;
+    const obs = new w25.MutationObserver((rs) => { writes += rs.length; });
+    obs.observe(el, { childList: true, characterData: true, subtree: true, attributes: true });
+    const field = w25.document.getElementById("geminiKey");
+    const key = "AIzaSyTestKeyForMutationCounting00000";
+    for (let i = 1; i <= key.length; i++) {
+      field.value = key.slice(0, i);
+      field.dispatchEvent(new w25.Event("input", { bubbles: true }));
+    }
+    obs.disconnect();
+    const ok = writes <= 4 && /Key active/.test(el.textContent) && w25.localStorage.getItem("planora.geminiKey") === key;
+    w25.close();
+    return ok;
+  })());
+
+  // OPT26-27 — measured: the hoisted escape map must not regress in throughput.
   const bench = (() => {
     const A = wLive.AgentTrio, samples = [];
     const input = '<div class="x" data-y="a' + String.fromCharCode(39) + 'b">&</div> 4'.repeat(4);
@@ -624,7 +644,7 @@ const auditDraft = { findings: [{ severity: "medium", title: "Noise permission f
     }
     return Math.min.apply(null, samples);
   })();
-  t("OPT26 esc() throughput stays under the 400ms/60k-calls budget (" + bench + "ms)", bench < 400);
+  t("OPT27 esc() throughput stays under the 400ms/60k-calls budget (" + bench + "ms)", bench < 400);
 
   console.log("\n================ JUDGES' ACCEPTANCE SUITE ================");
   console.log(results.join("\n"));

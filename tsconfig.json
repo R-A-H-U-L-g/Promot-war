@@ -9,7 +9,10 @@
     "moduleDetection": "legacy",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "strict": false,
-    "noImplicitAny": false,
+    "noImplicitThis": true,
+    "alwaysStrict": true,
+    "strictFunctionTypes": true,
+    "strictBindCallApply": true,
     "skipLibCheck": true,
     "types": []
   },
