@@ -100,9 +100,18 @@ This is a static website — deploy anywhere for free:
 2. Settings → Pages → Source: `main` branch, `/ (root)`
 3. Your app is live at `https://<username>.github.io/Promot-war/`
 
-**Netlify / Vercel:**
-1. Drag the project folder onto [netlify.com/drop](https://app.netlify.com/drop) or import the repo on Vercel
-2. No build command needed — just deploy!
+**Vercel (recommended — free, auto-redeploys on every push to `main`):**
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/R-A-H-U-L-g/Promot-war)
+
+1. Click the button above (or go to [vercel.com/new](https://vercel.com/new) → Import `R-A-H-U-L-g/Promot-war`)
+2. Vercel detects a static site via `vercel.json` — **no build command, no output dir, no env vars needed**
+3. Deploy → you get `https://<project>.vercel.app` in ~30 seconds, HTTPS + CDN included
+
+> Note: the Gemini key is never deployed — visitors either paste their own (browser localStorage) or use the keyless 🌐 Pollinations mode.
+
+**Netlify:**
+1. Drag the project folder onto [netlify.com/drop](https://app.netlify.com/drop) — no build command needed
 
 ---
 
