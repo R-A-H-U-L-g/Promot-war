@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Planora — The Agent Trio | AI Event Planner</title>
+  <meta name="description" content="Three intelligent AI agents working together to turn your event ideas into a perfectly organised plan." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+
+<!-- ================= NAVBAR ================= -->
+<header class="navbar">
+  <div class="nav-inner">
+    <a href="#" class="logo" data-nav="home">
+      <span class="logo-icon">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M12 14l.9 1.8 2 .3-1.4 1.4.3 2-1.8-1-1.8 1 .3-2-1.4-1.4 2-.3z" fill="white" stroke="none"/></svg>
+      </span>
+      Planora
+    </a>
+    <nav class="nav-links">
+      <a href="#" data-nav="dashboard-link">Dashboard</a>
+      <a href="#" data-nav="create">My Events</a>
+      <a href="#" data-nav="how">How It Works</a>
+    </nav>
+    <div class="nav-actions">
+      <button class="icon-btn" id="notifBtn" aria-label="Notifications" title="Notifications">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+        <span class="notif-dot"></span>
+      </button>
+      <span class="avatar" title="Your account">P</span>
+      <button class="btn-primary btn-sm" data-nav="create">Create Event</button>
+    </div>
+  </div>
+</header>
+
+<!-- ================= VIEW: HOME / LANDING ================= -->
+<main id="homeView">
+  <section class="hero">
+    <div class="hero-inner">
+      <div class="hero-copy">
+        <span class="badge">✨ AI-POWERED EVENT PLANNING</span>
+        <h1>Every Event Deserves a Perfect Plan.</h1>
+        <p class="hero-sub">Meet your intelligent event planning team. Plan schedules, manage budgets and eliminate last-minute surprises with three collaborative AI agents.</p>
+        <div class="hero-cta">
+          <button class="btn-primary btn-lg" data-nav="create">✦ Create My Event Plan <span class="btn-arrow">→</span></button>
+          <button class="btn-secondary btn-lg" data-nav="how">Explore How It Works</button>
+        </div>
+        <p class="trust-indicator"><span class="trust-dot"></span> Powered by three intelligent AI agents</p>
+      </div>
+
+      <!-- Product preview -->
+      <div class="hero-visual" aria-hidden="true">
+        <div class="mock-window">
+          <div class="mock-bar"><span></span><span></span><span></span><em>planora.app/dashboard</em></div>
+          <div class="mock-body">
+            <div class="mock-head">
+              <div><small>Welcome back</small><strong>Annual Tech Fest ’26</strong></div>
+              <span class="mock-pill green">Verified ✓</span>
+            </div>
+            <div class="mock-stats">
+              <div class="mock-stat"><small>Budget</small><strong>₹50,000</strong><div class="mock-progress"><i style="width:72%"></i></div></div>
+              <div class="mock-stat"><small>Tasks</small><strong>14 / 20</strong><div class="mock-progress"><i style="width:70%;background:var(--success)"></i></div></div>
+            </div>
+            <div class="mock-section-title">Schedule</div>
+            <div class="mock-timeline">
+              <div class="mock-line"><i></i><div><strong>10:00 AM — Inauguration</strong><small>Main Stage • Events Team</small></div><span class="mock-status">Planned</span></div>
+              <div class="mock-line"><i></i><div><strong>01:00 PM — Lunch Break</strong><small>Food Court • Catering</small></div><span class="mock-status">Planned</span></div>
+              <div class="mock-line"><i></i><div><strong>05:00 PM — Prize Distribution</strong><small>Main Stage • Core Team</small></div><span class="mock-status">Planned</span></div>
+            </div>
+            <div class="mock-section-title">Agent Activity</div>
+            <div class="mock-agents">
+              <span class="mock-agent"><i class="dot lavender"></i>Mastermind <em>Approved</em></span>
+              <span class="mock-agent"><i class="dot blue"></i>Workhorse <em>Approved</em></span>
+              <span class="mock-agent"><i class="dot orange"></i>Devil's Advocate <em>Approved</em></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- How it works -->
+  <section class="section" id="howSection">
+    <div class="section-inner">
+      <h2>How the Agent Trio Works</h2>
+      <p class="section-sub">A single AI can draft a plan quickly — but it may not catch its own mistakes. Planora uses three specialised agents.</p>
+      <div class="how-grid">
+        <div class="how-card">
+          <div class="how-icon lavender"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2A5.5 5.5 0 0 0 4 7.5c0 1.2.4 2.3 1 3.2A5.5 5.5 0 0 0 4 16.5 5.5 5.5 0 0 0 9.5 22c.8 0 1.5-.2 2.1-.5V2.5A5.4 5.4 0 0 0 9.5 2z"/><path d="M14.5 2A5.5 5.5 0 0 1 20 7.5c0 1.2-.4 2.3-1 3.2a5.5 5.5 0 0 1 1 5.8A5.5 5.5 0 0 1 14.5 22c-.8 0-1.5-.2-2.1-.5V2.5c.6-.3 1.3-.5 2.1-.5z"/></svg></div>
+          <h3>1. Mastermind — Strategic Planner</h3>
+          <p>Understands your requirements, breaks the event into smaller tasks, sets priorities and assigns each step.</p>
+        </div>
+        <div class="how-card">
+          <div class="how-icon blue"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></div>
+          <h3>2. Workhorse — Execution Specialist</h3>
+          <p>Generates the complete schedule, realistic budget breakdown, detailed checklist and resource estimates.</p>
+        </div>
+        <div class="how-card">
+          <div class="how-icon orange"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg></div>
+          <h3>3. Devil's Advocate — Risk & Quality Checker</h3>
+          <p>Finds schedule conflicts, budget errors, missing tasks and risks. Sends work back for revision until it passes.</p>
+        </div>
+      </div>
+      <div class="workflow-strip">
+        <span>🧠 Mastermind</span><i>→</i><span>🛠️ Workhorse</span><i>→</i><span>😈 Devil's Advocate</span><i>→</i><span class="final">✅ Approved Plan</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Features -->
+  <section class="section alt" id="featuresSection">
+    <div class="section-inner">
+      <h2>Everything you need to plan with confidence</h2>
+      <div class="features-grid">
+        <div class="feature"><h4>🕒 Smart Schedule</h4><p>Timeline with start/end times, assigned teams and automatic overlap detection.</p></div>
+        <div class="feature"><h4>💰 Smart Budget</h4><p>7-category breakdown with donut chart, progress bars and overspend warnings.</p></div>
+        <div class="feature"><h4>✅ Smart Checklist</h4><p>Priorities, deadlines, assignees and live completion progress.</p></div>
+        <div class="feature"><h4>😈 Quality Control</h4><p>Every plan is reviewed for budget, timing, capacity and missing-task risks.</p></div>
+        <div class="feature"><h4>✏️ Fully Editable</h4><p>Edit budget amounts and schedule items, then re-validate instantly.</p></div>
+        <div class="feature"><h4>⬇️ Export Ready</h4><p>Print to PDF or download your plan as a text file anytime.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <p><strong>Planora — The Agent Trio</strong> • Simple enough for first-time users, smart enough for hackathon judges.</p>
+    <p class="footer-note">Demo Mode: plans are sample-generated in your browser (no live AI API connected). We never pretend a mock response came from a live model.</p>
+  </footer>
+</main>
+
+<!-- ================= VIEW: PLANNER (FORM + AGENTS) ================= -->
+<main id="plannerView" hidden>
+  <div class="container">
+    <button class="back-link" data-nav="home">← Back to Home</button>
+    <div class="page-head">
+      <h1>Let's plan something amazing.</h1>
+      <p>Tell us a little about your event. Our AI team will handle the planning.</p>
+    </div>
+
+    <div class="demo-banner">
+      <strong>🧪 Demo Mode</strong> — No live AI API is connected. Plans are generated locally in your browser using smart templates. Results are clearly sample-generated, not from a live AI model.
+    </div>
+
+    <!-- Form -->
+    <section class="card">
+      <form id="eventForm" novalidate>
+        <div class="form-grid">
+          <label class="field">
+            <span>Event Name *</span>
+            <input type="text" id="eventName" placeholder="e.g. Annual Tech Fest 2026" required />
+          </label>
+          <label class="field">
+            <span>Event Type *</span>
+            <select id="eventType" required>
+              <option value="college_fest">🎓 College Fest</option>
+              <option value="birthday">🎂 Birthday</option>
+              <option value="wedding">💍 Wedding</option>
+              <option value="workshop">💻 Workshop</option>
+              <option value="conference">🎤 Conference</option>
+              <option value="corporate">🏢 Corporate Event</option>
+              <option value="other">✨ Other</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Event Date *</span>
+            <input type="date" id="eventDate" required />
+          </label>
+          <label class="field">
+            <span>Event Location *</span>
+            <input type="text" id="eventLocation" placeholder="e.g. City Auditorium, Buxar" required />
+          </label>
+          <label class="field">
+            <span>Total Budget (₹ INR) *</span>
+            <input type="number" id="budget" min="1000" step="500" value="50000" required />
+            <small>Minimum ₹1,000</small>
+          </label>
+          <label class="field">
+            <span>Number of Guests *</span>
+            <input type="number" id="guests" min="10" max="10000" step="10" value="200" required />
+            <small>10 to 10,000 guests</small>
+          </label>
+          <label class="field full">
+            <span>Additional Requirements <em>(optional)</em></span>
+            <textarea id="requirements" rows="3" placeholder="e.g. Outdoor venue, live band, projector needed, vegetarian food only…"></textarea>
+          </label>
+        </div>
+        <p class="form-error" id="formError" hidden></p>
+        <button type="submit" class="btn-gradient" id="generateBtn"><span class="btn-spinner" hidden></span><span class="btn-label">✦ Generate Event Plan →</span></button>
+      </form>
+    </section>
+
+    <!-- Agent Trio -->
+    <section class="card" id="agentSection">
+      <h2 class="card-title">The Agent Trio</h2>
+      <p class="card-sub">Three specialised agents collaborate on every plan. Watch their status as they work.</p>
+
+      <div class="workflow-strip small">
+        <span>🧠 Mastermind</span><i>→</i><span>🛠️ Workhorse</span><i>→</i><span>😈 Devil's Advocate</span><i>→</i><span class="final">✅ Approved Plan</span>
+      </div>
+
+      <div class="agent-grid">
+        <div class="agent-card lavender" id="card-mastermind">
+          <div class="agent-top">
+            <span class="agent-icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2A5.5 5.5 0 0 0 4 7.5c0 1.2.4 2.3 1 3.2A5.5 5.5 0 0 0 4 16.5 5.5 5.5 0 0 0 9.5 22c.8 0 1.5-.2 2.1-.5V2.5A5.4 5.4 0 0 0 9.5 2z"/><path d="M14.5 2A5.5 5.5 0 0 1 20 7.5c0 1.2-.4 2.3-1 3.2a5.5 5.5 0 0 1 1 5.8A5.5 5.5 0 0 1 14.5 22c-.8 0-1.5-.2-2.1-.5V2.5c.6-.3 1.3-.5 2.1-.5z"/></svg></span>
+            <div><strong>Mastermind</strong><small>Strategic Planner</small></div>
+            <span class="status waiting" id="status-mastermind">Waiting</span>
+          </div>
+          <p class="agent-desc">Understands your event, breaks it into tasks and sets priorities.</p>
+          <div class="agent-progress"><div id="progress-mastermind"></div></div>
+          <p class="agent-msg" id="msg-mastermind">Ready when you are.</p>
+        </div>
+
+        <div class="agent-card blue" id="card-workhorse">
+          <div class="agent-top">
+            <span class="agent-icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span>
+            <div><strong>Workhorse</strong><small>Execution Specialist</small></div>
+            <span class="status waiting" id="status-workhorse">Waiting</span>
+          </div>
+          <p class="agent-desc">Builds your schedule, budget breakdown and detailed checklist.</p>
+          <div class="agent-progress"><div id="progress-workhorse"></div></div>
+          <p class="agent-msg" id="msg-workhorse">Ready when you are.</p>
+        </div>
+
+        <div class="agent-card orange" id="card-devil">
+          <div class="agent-top">
+            <span class="agent-icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg></span>
+            <div><strong>Devil's Advocate</strong><small>Risk & Quality Checker</small></div>
+            <span class="status waiting" id="status-devil">Waiting</span>
+          </div>
+          <p class="agent-desc">Reviews everything for risks and sends work back for revision.</p>
+          <div class="agent-progress"><div id="progress-devil"></div></div>
+          <p class="agent-msg" id="msg-devil">Ready when you are.</p>
+        </div>
+      </div>
+
+      <div id="stepsBox" class="steps-box" hidden>
+        <h3>🗺️ Mastermind's Plan — Steps & Assignments</h3>
+        <ol id="stepsList"></ol>
+      </div>
+
+      <div class="log-box">
+        <div class="log-title">📡 Live Agent Conversation</div>
+        <div id="agentLog" class="log">
+          <div class="log-empty">Your agent conversation will appear here after you generate a plan.</div>
+        </div>
+      </div>
+
+      <div id="skeletonBox" class="skeleton-box" hidden>
+        <div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- ================= VIEW: DASHBOARD (SIDEBAR LAYOUT) ================= -->
+<main id="dashboardView" hidden>
+  <div class="dashboard-layout">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <button class="back-link" data-nav="create">← Edit Event Details</button>
+      <nav class="sidebar-nav">
+        <button class="side-item active" data-tab="overview">📊 Overview</button>
+        <button class="side-item" data-tab="schedule">🕒 Event Schedule</button>
+        <button class="side-item" data-tab="budget">💰 Budget Planner</button>
+        <button class="side-item" data-tab="checklist">✅ Task Checklist</button>
+        <button class="side-item" data-tab="quality">😈 Risk Analysis</button>
+      </nav>
+      <div class="sidebar-actions">
+        <button class="btn-primary btn-block" id="regenerateBtn">↺ Regenerate Plan</button>
+        <button class="btn-secondary btn-block" id="printBtn">🖨️ Print / Save PDF</button>
+        <button class="btn-secondary btn-block" id="downloadBtn">⬇️ Download (.txt)</button>
+        <button class="btn-secondary btn-block" id="copyBtn">📋 Copy Plan</button>
+      </div>
+    </aside>
+
+    <!-- Main content -->
+    <div class="dashboard-main">
+      <div class="page-head">
+        <h1>Welcome to your Event Dashboard</h1>
+        <p>Generated by the Agent Trio in Demo Mode. Edit anything, then re-validate.</p>
+      </div>
+
+      <div class="demo-banner">
+        <strong>🧪 Demo Mode</strong> — Sample-generated plan (no live AI API). Quality checks below actually ran on this plan — we never claim verification that didn't happen.
+      </div>
+
+      <!-- Overview panel -->
+      <section class="tab-panel" id="panel-overview">
+        <div class="card">
+          <h2 class="card-title">Event Overview</h2>
+          <div class="overview-grid" id="overviewGrid"></div>
+          <div class="approval-banner" id="approvalBanner"></div>
+        </div>
+        <div class="card">
+          <h2 class="card-title">AI Agent Status</h2>
+          <div class="agent-status-row">
+            <div class="agent-status"><span class="agent-icon lavender"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2A5.5 5.5 0 0 0 4 7.5c0 1.2.4 2.3 1 3.2A5.5 5.5 0 0 0 4 16.5 5.5 5.5 0 0 0 9.5 22c.8 0 1.5-.2 2.1-.5V2.5A5.4 5.4 0 0 0 9.5 2z"/><path d="M14.5 2A5.5 5.5 0 0 1 20 7.5c0 1.2-.4 2.3-1 3.2a5.5 5.5 0 0 1 1 5.8A5.5 5.5 0 0 1 14.5 22c-.8 0-1.5-.2-2.1-.5V2.5c.6-.3 1.3-.5 2.1-.5z"/></svg></span><div><strong>Mastermind</strong><small>Strategic Planner</small></div><span class="status approved">Approved ✓</span></div>
+            <div class="agent-status"><span class="agent-icon blue"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span><div><strong>Workhorse</strong><small>Execution Specialist</small></div><span class="status approved">Approved ✓</span></div>
+            <div class="agent-status"><span class="agent-icon orange"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg></span><div><strong>Devil's Advocate</strong><small>Risk & Quality Checker</small></div><span class="status approved">Approved ✓</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Schedule panel -->
+      <section class="card tab-panel" id="panel-schedule" hidden>
+        <h2 class="card-title">Event Schedule <small class="edit-hint">✏️ Click any activity name to edit it</small></h2>
+        <div id="overlapAlert"></div>
+        <div id="scheduleList" class="timeline"></div>
+      </section>
+
+      <!-- Budget panel -->
+      <section class="card tab-panel" id="panel-budget" hidden>
+        <h2 class="card-title">Budget Planner <small class="edit-hint">✏️ Amounts are editable — totals re-validate automatically</small></h2>
+        <div id="budgetAlert"></div>
+        <div class="budget-layout">
+          <div class="donut-wrap">
+            <svg id="donutChart" width="200" height="200" viewBox="0 0 200 200" role="img" aria-label="Budget donut chart"></svg>
+            <div class="donut-center"><strong id="donutTotal">₹0</strong><small>of budget</small></div>
+          </div>
+          <div class="budget-details">
+            <div id="budgetTable"></div>
+            <div class="budget-summary" id="budgetSummary"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Checklist panel -->
+      <section class="card tab-panel" id="panel-checklist" hidden>
+        <h2 class="card-title">Task Checklist</h2>
+        <div class="progress-wrap">
+          <div class="progress-bar"><div id="checkProgress"></div></div>
+          <span id="checkProgressText">0% done</span>
+        </div>
+        <div id="checklistGroups"></div>
+      </section>
+
+      <!-- Quality panel -->
+      <section class="card tab-panel" id="panel-quality" hidden>
+        <h2 class="card-title">😈 Risk Analysis — Quality Control Report</h2>
+        <p class="card-sub">Every check below actually ran on your plan. If issues were found, Workhorse revised them and the plan was re-checked.</p>
+        <div id="riskReport"></div>
+        <div id="revisionLog" class="revision-log"></div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="js/agents.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

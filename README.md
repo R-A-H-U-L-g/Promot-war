@@ -1,1 +1,107 @@
-# Promot-war
+# 🤖 Planora — The Agent Trio | AI Event Planner
+
+A premium SaaS-style web app where **three AI agents work as a team** to create a practical, checked and ready-to-use event plan.
+
+> **Problem:** Organising an event by hand takes time, and problems like overspending, clashing timings or forgotten items show up too late. A single AI can draft a plan quickly, but it may not catch its own mistakes.
+
+> **Solution:** Three agents — one plans, one builds, one double-checks.
+
+---
+
+## 👥 The Agent Trio
+
+| Agent | Role | What it does |
+|-------|------|--------------|
+| 🧠 **Mastermind** | Strategic Planner | Understands requirements, breaks event into tasks, sets priorities, assigns steps |
+| 🛠️ **Workhorse** | Execution Specialist | Generates schedule, budget breakdown, checklist, resource estimates |
+| 😈 **Devil's Advocate** | Quality & Risk Checker | Finds conflicts, budget errors, missing tasks, capacity & timeline risks; sends work back for revision |
+
+**Workflow:** Mastermind → Workhorse → Devil's Advocate → Final Verified Plan
+If issues are found, work goes **back to Workhorse to fix**, then it's **re-checked** (max 2 rounds). We never claim verification that didn't actually run.
+
+---
+
+## 🚀 How to Use
+
+1. Open `index.html` (or the live preview)
+2. Click **"Create My Event Plan"**
+3. Fill the form: Event Name, Type, Date, Location, Budget (₹), Guests, Requirements (optional)
+4. Click **"✦ Generate My Event Plan"** and watch the agents work in the live log
+5. Explore your dashboard:
+   - **A. Event Overview** — summary + final approval status
+   - **B. Smart Schedule** — timeline with start/end times, assigned teams, overlap detection (click any activity to edit)
+   - **C. Smart Budget** — 7 categories, donut chart, progress bars, editable amounts, overspend warnings
+   - **D. Smart Checklist** — priorities, deadlines, assignees, live progress
+   - **😈 Quality Check** — every check that actually ran, plus revision history
+6. **Regenerate**, **Print / Save PDF**, **Download (.txt)** or **Copy** your plan anytime
+
+---
+
+## 📁 Project Structure
+
+```
+Promot-war/
+├── index.html          ← Landing page + planner + dashboard (3 views)
+├── css/
+│   └── style.css       ← Premium SaaS styles (Inter font, #6955E8 palette)
+├── js/
+│   ├── agents.js       ← The 3 agents' brain (Mastermind, Workhorse, Devil's Advocate)
+│   └── app.js          ← UI logic (views, workflow animation, donut chart, editing, export)
+└── README.md           ← This file
+```
+
+**Why this structure?** Simple and maintainable:
+- `agents.js` = pure logic (testable separately, no UI code)
+- `app.js` = only handles clicks, animations and rendering
+- No build step, no npm, no API key — works 100% in the browser
+
+---
+
+## 🧪 Demo Mode (Important)
+
+No live AI API is connected. Plans are **sample-generated locally** in your browser using smart templates, and the UI clearly labels this as **Demo Mode**. Quality checks (budget math, overlap detection, etc.) genuinely run on your plan — we never pretend a mock response came from a live AI model.
+
+To connect a real AI backend later, replace `runAgentWorkflow()` in `js/agents.js` with API calls while keeping the same Mastermind → Workhorse → Devil's Advocate flow.
+
+---
+
+## 🌐 Deploy Free (2 minutes)
+
+This is a static website — deploy anywhere for free:
+
+**GitHub Pages:**
+1. Push this repo to GitHub
+2. Settings → Pages → Source: `main` branch, `/ (root)`
+3. Your app is live at `https://<username>.github.io/Promot-war/`
+
+**Netlify / Vercel:**
+1. Drag the project folder onto [netlify.com/drop](https://app.netlify.com/drop) or import the repo on Vercel
+2. No build command needed — just deploy!
+
+---
+
+## 🧪 Examples to Try
+
+| Try this | What Devil's Advocate catches |
+|----------|-------------------------------|
+| Budget ₹5,000 for 500 guests | 🚨 Budget per guest too low |
+| Past date | 🚨 Event date in the past |
+| Budget ₹5,00,000 for 50 guests | ⚠️ Budget per guest very high (overspending risk) |
+| 2,000 guests, small venue budget | 🚨 Venue capacity mismatch |
+| Requirements: "projector needed" | ✅ Auto-added to checklist |
+| Requirements: "vegetarian food" | ✅ Auto-added to checklist |
+
+---
+
+## 💡 Why 3 Agents (not 1)?
+
+A single AI drafts fast but can't reliably catch its own mistakes. By giving the **checker role to a separate agent** (Devil's Advocate), the system:
+- Catches overspending before it happens (budget never silently exceeds)
+- Detects schedule overlaps with real time comparison
+- Ensures critical tasks (venue, food) are never forgotten
+- Checks guest count vs venue capacity
+- Produces a plan that's **practical, checked and ready to use**
+
+---
+
+Built as a simple multi-agent demo. No data leaves your browser. ❤️
