@@ -46,6 +46,7 @@ Promot-war/
 │   └── style.css       ← Premium SaaS styles (Inter font, #6955E8 palette)
 ├── js/
 │   ├── agents.js       ← The 3 agents' brain (Mastermind, Workhorse, Devil's Advocate)
+│   ├── ai.js           ← LiveAI connector (Pollinations free API + Google Gemini, keyless & BYO-key)
 │   └── app.js          ← UI logic (views, workflow animation, donut chart, editing, export)
 └── README.md           ← This file
 ```
@@ -57,11 +58,26 @@ Promot-war/
 
 ---
 
-## 🧪 Demo Mode (Important)
+## 🌐 Live AI & 🧪 Demo Mode (Important)
 
-No live AI API is connected. Plans are **sample-generated locally** in your browser using smart templates, and the UI clearly labels this as **Demo Mode**. Quality checks (budget math, overlap detection, etc.) genuinely run on your plan — we never pretend a mock response came from a live AI model.
+Pick one before generating. The source is **always labelled** in the log, the dashboard banner, and exported plans — we never pretend a mock response came from a live model.
 
-To connect a real AI backend later, replace `runAgentWorkflow()` in `js/agents.js` with API calls while keeping the same Mastermind → Workhorse → Devil's Advocate flow.
+| Mode | Provider | Needs a key? | What happens |
+|------|----------|--------------|--------------|
+| 🌐 **Live AI — Free** | **Pollinations.ai** | No | A real AI API is called from your browser. Free & keyless. |
+| 🔑 **Live AI — Gemini** | **Google Gemini 2.5 Flash** | Yes (free tier) | You paste your own [AI Studio](https://aistudio.google.com/apikey) key. Stored **only** in your browser's `localStorage`, sent **only** to `googleapis.com`. Never touches the repo or any server. |
+| 🧪 **Demo Mode** | Local templates | No | Fully offline. Sample plan from smart templates in `agents.js`. |
+
+**Safety & honesty:**
+- Live API output is **never trusted blindly** — the schedule is sorted and overlap-checked, the budget is forced to an exact ₹ total, and any incomplete or malformed response is rejected.
+- If a live call fails or times out (60s), Planora **automatically falls back to Demo Mode** and says so clearly.
+- In every mode, the **Devil's Advocate quality checks run locally for real** on whatever plan exists, and can send it back for revision.
+
+> **Security note:** Gemini keys belong to each user's browser. Do **not** commit an API key to this public repo — the UI is designed so no key is ever stored in code.
+
+### Adding more AI providers
+
+`js/ai.js` is the single connection point. To add a provider, write one `fetch<Name>()` function that returns the model's text, branch to it inside `fetchDraft()`, and the shared normalisation + Devil's Advocate checks handle the rest. All three agents keep the same Mastermind → Workhorse → Devil's Advocate flow.
 
 ---
 

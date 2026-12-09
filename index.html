@@ -190,15 +190,28 @@
         </div>
         <div class="source-toggle" role="radiogroup" aria-label="AI source">
           <label class="source-opt">
-            <input type="radio" name="aiSource" value="live" checked />
-            <span class="src-box"><b>🌐 Live AI</b><small>Free Pollinations API — no key needed</small></span>
+            <input type="radio" name="aiSource" value="pollinations" checked />
+            <span class="src-box"><b>🌐 Live AI — Free</b><small>Pollinations API · no key needed</small></span>
+          </label>
+          <label class="source-opt">
+            <input type="radio" name="aiSource" value="gemini" />
+            <span class="src-box"><b>🔑 Live AI — Gemini</b><small>Google free tier · your own key</small></span>
           </label>
           <label class="source-opt">
             <input type="radio" name="aiSource" value="demo" />
             <span class="src-box"><b>🧪 Demo Mode</b><small>Offline local templates</small></span>
           </label>
         </div>
-        <p class="source-note" id="sourceNote">Live mode: your event details are sent to <b>Pollinations.ai</b> (a free public AI API) from your browser. If it is unreachable, Planora falls back to Demo Mode and labels it — the quality checks always run locally for real.</p>
+
+        <div class="key-row" id="geminiKeyRow" hidden>
+          <label class="field">
+            <span>Gemini API key 🔒</span>
+            <input type="password" id="geminiKey" placeholder="Paste your AIza… key from Google AI Studio" autocomplete="off" spellcheck="false" />
+            <small>Get a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey ↗</a> — stored <b>only in this browser</b> (localStorage) and sent only to googleapis.com. It never touches this repo or any server.</small>
+            <button type="button" class="link-btn" id="clearKeyBtn">Remove saved key</button>
+          </label>
+        </div>
+        <p class="source-note" id="sourceNote">Live mode: your event details are sent from your browser to the selected AI API. If it is unreachable, Planora falls back to Demo Mode and labels it — the quality checks always run locally for real.</p>
         <p class="form-error" id="formError" hidden></p>
         <button type="submit" class="btn-gradient" id="generateBtn"><span class="btn-spinner" hidden></span><span class="btn-label">✦ Generate Event Plan →</span></button>
       </form>
