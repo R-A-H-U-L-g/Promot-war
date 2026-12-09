@@ -185,7 +185,7 @@ This is a static website — deploy anywhere for free:
 
 | Host | URL | Notes |
 |---|---|---|
-| Vercel | https://promotwar.vercel.app/ | `vercel.json` supplies the security headers |
+| Vercel | https://promotwar.vercel.app/ | `vercel.json` supplies the security headers — **check it is rebuilding**: it was observed serving a stale build after merges to `main` (Deployments → Deploy from branch `main`, or `vercel --prod`) |
 | GitHub Pages | https://r-a-h-u-l-g.github.io/Promot-war/ | same static files; GitHub's own headers, no CSP header (the `<meta>` CSP still applies) |
 
 Check the headers actually arrived (they are the one claim here that a sandbox cannot verify):

@@ -317,6 +317,20 @@ requirements · unknown `aria-*` names · `lang`/`title`/viewport · landmark co
 main:1 aside:1 footer:1`) · CSS `color:` rules against WCAG arithmetic (all ≥4.5:1) · dead top-level
 functions (none).
 
+## Deployment state (checked by fetching both live sites after the merges)
+
+| Host | Serves | Evidence |
+|---|---|---|
+| **GitHub Pages** `r-a-h-u-l-g.github.io/Promot-war` | **current `main`** (`a3987f9`, PR #13 merged) | the Pages pipeline run for that merge reported `success` and the API says `status: built`; the fetched page now begins with the **Skip to main content** link and the feature cards come out as `###` (h3) headings |
+| **Vercel** `promotwar.vercel.app` | **stale — pre-PR-#12 build** | the fetched page still shows the feature cards as `####` (h4), has **no** skip link, and still carries the older helper copy ("Minimum ₹1,000" / "10 to 10,000 guests") that changed before #12 |
+
+So Vercel is **not** rebuilding on push to `main`. Most likely the project was created by upload/CLI
+rather than Git integration, or its build cache is serving an old deployment. Fix from the dashboard:
+**Promot-war → Deployments → ⋯ on the latest → Deploy from branch `main`** (or re-run
+`vercel --prod` from a clone). Until then the Vercel URL is showing code that predates the
+accessibility structure fixes, while Pages shows the real thing — worth knowing before a judge clicks
+the Vercel link.
+
 ## Round 2 measured totals
 
 | Gate | Round 1 | Round 2 |
