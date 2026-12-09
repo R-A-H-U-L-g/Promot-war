@@ -86,6 +86,12 @@ Nothing was relaxed to make a feature work. Re-verified by the suite after every
 | Network calls per live plan | 3 (Mastermind, Workhorse, Devil) | 3 | unchanged — deliberately not reduced; all three agents must make real calls |
 | Ship weight (gzipped) | 47 292 B | 50 174 B | **+2 882 B (+6.1 %)** — cost of the explanatory comments; zero dependencies added |
 
+Run-to-run variance, so the table is not read as a single lucky run: repeated executions of the harness
+gave **−6.0 % to −6.7 %** for `esc()` (the tool reports the best of three interleaved runs) and
+**−25.8 % to −32.3 %** for the progress tick (a 4 000-iteration mean each time). The direction and the
+order of magnitude are stable; the second decimal is not. Any claim beyond "a small constant-factor win
+on `esc()` and roughly a quarter-to-a-third less selector work per tick" would be over-reading noise.
+
 ### The measurement that changed my mind
 
 The first version of this harness loaded `agents.js` inside a Node `vm` context and reported the
