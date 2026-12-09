@@ -21,7 +21,6 @@
  */
 const fs = require("fs");
 const path = require("path");
-const { JSDOM } = require("jsdom");
 const REPO = path.join(__dirname, "..");
 
 const argv = process.argv.slice(2);
@@ -47,27 +46,13 @@ if (!JSDOMok) {
   process.exit(2);
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const line = (ch = "─", n = 72) => console.log(ch.repeat(n));
 const head = (title) => { console.log(); line("═"); console.log(title.toUpperCase()); line("═"); };
 
-function boot(fetchImpl) {
-  const html = fs.readFileSync(path.join(REPO, "index.html"), "utf8").replace(/<script src=[^>]+><\/script>/g, "");
-  const dom = new JSDOM(html, { runScripts: "outside-only", url: "http://localhost:8000/", pretendToBeVisual: true });
-  const w = dom.window;
-  w.scrollTo = () => {};
-  w.Element.prototype.scrollIntoView = () => {};
-  const errors = [];
-  w.addEventListener("error", (e) => errors.push(e.message));
-  w.fetch = fetchImpl || (async (u) => { throw new Error("network blocked in demo: " + u); });
-  for (const f of ["js/agents.js", "js/ai.js", "js/app.js"]) {
-    // the harness drops only the "use strict" directive, which inside eval()
-    // would localise declarations; every line of logic still runs as shipped
-    w.eval(fs.readFileSync(path.join(REPO, f), "utf8").replace(/^\s*"use strict";\s*/m, ""));
-  }
-  w.__errors = errors;
-  return w;
-}
+/* The boot/fill/submit harness is shared with tools/measure-a11y.js so the two
+   tools cannot drift apart from what the acceptance suite exercises. */
+const { bootApp, selectMode, fillForm, submitForm, waitForDashboard } =
+  require("../tests/helpers/jsdom-app.js");
 
 async function main() {
   const t0 = Date.now();
@@ -99,7 +84,7 @@ async function main() {
     console.log(`endpoint : loopback stub ${endpoint} (real HTTP, canned model — labelled honestly)`);
   }
 
-  const w = boot(async (url, opts) => {
+  const w = bootApp(async (url, opts) => {
     fetchCalls++;
     const u = String(url);
     if (u.includes("pollinations.ai") || u.includes("generativelanguage.googleapis.com")) aiCalls++;
@@ -108,21 +93,11 @@ async function main() {
   });
 
   // choose the requested mode through the real radio control
-  const radio = w.document.querySelector(`input[name="aiSource"][value="${MODE === "mock-live" ? "pollinations" : MODE}"]`);
-  radio.checked = true;
-  radio.dispatchEvent(new w.Event("change", { bubbles: true }));
+  selectMode(w, MODE);
   if (MODE === "gemini" && key) w.document.getElementById("geminiKey").value = key;
 
   // fill the form the way a user does
-  const set = (id, v) => { const el = w.document.getElementById(id); el.value = v; el.dispatchEvent(new w.Event("input", { bubbles: true })); };
-  w.eval('showView("planner", { focus: false })');
-  set("eventName", EVENT.name);
-  w.document.getElementById("eventType").value = EVENT.type;
-  set("eventDate", EVENT.date);
-  set("eventLocation", EVENT.location);
-  set("budget", String(EVENT.budget));
-  set("guests", String(EVENT.guests));
-  set("requirements", EVENT.req);
+  fillForm(w, EVENT);
 
   // narration → stdout, so the agent conversation is visible without a screen
   const region = w.document.getElementById("liveStatus");
@@ -133,16 +108,12 @@ async function main() {
   }, 40);
 
   head("Workflow");
-  w.document.getElementById("eventForm").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
+  submitForm(w);
 
-  const deadline = Date.now() + (MODE === "demo" ? 15000 : 180000);
-  while (Date.now() < deadline) {
-    await sleep(150);
-    if (!w.document.getElementById("dashboardView").hidden) break;
-  }
+  const ready = await waitForDashboard(w, MODE === "demo" ? 15000 : 180000);
   clearInterval(poll);
 
-  if (w.document.getElementById("dashboardView").hidden) {
+  if (!ready) {
     console.log("\n✗ the dashboard never appeared — workflow did not complete");
     console.log("  page errors:", w.__errors.length ? w.__errors.join("; ") : "(none)");
     w.close();

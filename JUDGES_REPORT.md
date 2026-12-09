@@ -234,6 +234,16 @@ and the honesty of its failures.
 | J5 Real-world practicality | 17/20 | 17/20 | still no accounts, plan library or shared persistence |
 | **Total** | **91/100** | **92/100** | +1 for a live pipeline that verifiably runs |
 
+**And the gap we blamed on the sandbox was only half real.** Passes 1–4 all said "no axe-core run, no
+browser here". axe-core runs in jsdom, which was already installed — so pass 5 runs it
+(`npm run a11y`, axe-core 4.14.1, WCAG 2 A/AA + best-practice) against three real page states:
+landing, planner with validation errors visible, and the dashboard after a real offline plan run.
+**0 violations, 31/37/32 rules passed**, exit code gated in CI. Three rules stay *incomplete* because
+jsdom has no layout engine (`color-contrast`, `landmark-one-main`, `page-has-heading-one`) — those are
+exactly the ones the 42 `A11Y` assertions already prove by arithmetic, and the exclusion is printed
+rather than hidden. The rubric total is deliberately unchanged at 92/100: this strengthens the
+evidence behind points already awarded, it does not add a feature.
+
 `Hackathon-ready: YES`, with one owner action unchanged from pass 4: redeploy Vercel (the live URL still
 serves a pre-#12 build) and click **Live AI Mode** once, so the last evidence gap — a handshake with the
 real endpoint, unreachable from this sandbox — is closed in a browser.

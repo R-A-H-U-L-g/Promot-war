@@ -13,9 +13,11 @@
     "demo": "node tools/demo.js --mode demo",
     "demo:mock": "node tools/demo.js --mode mock-live",
     "demo:pollinations": "node tools/demo.js --mode pollinations",
-    "demo:gemini": "node tools/demo.js --mode gemini"
+    "demo:gemini": "node tools/demo.js --mode gemini",
+    "a11y": "node tools/measure-a11y.js"
   },
   "devDependencies": {
+    "axe-core": "^4.14.1",
     "eslint": "^9.39.5",
     "jsdom": "^31.0.1",
     "typescript": "^5.9.3"
