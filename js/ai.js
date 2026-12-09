@@ -20,7 +20,11 @@
 
 const LiveAI = (function () {
   const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
-  const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+  const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
+  /* Dec 2026: gemini-2.5-flash is deprecated & routed elsewhere; free tiers
+     are tiny (~20 req/day measured) and per-project. Try in order, fall
+     through on quota/routing errors. */
+  const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-3.1-flash-lite"];
   // Google API keys: classic "AIza…" AND the new AI Studio "AQ.…" format
   const GEMINI_KEY_HINT = /^(AIza[\w-]{20,}|AQ\.[\w-]{20,})$/;
   const TIMEOUT_MS = 60000;
@@ -43,22 +47,27 @@ Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day).
   }
 
   /* ---------- Fetch helpers (shared timeout) ---------- */
+  /* ApiError carries status + parsed Google quota info:
+     { status, quota: { quotaId, quotaValue } | null } */
   async function postJSON(url, options) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
       const res = await fetch(url, { ...options, signal: controller.signal });
       if (!res.ok) {
-        let detail = "";
-        try {
-          const err = await res.json();
-          detail = err?.error?.message ? " — " + String(err.error.message).slice(0, 140) : "";
-        } catch (e) { /* no JSON body */ }
-        throw new Error("API responded " + res.status + detail);
+        let body = null;
+        try { body = await res.json(); } catch (e) { /* no JSON body */ }
+        const msg = String(body?.error?.message || "").slice(0, 180);
+        const err = new Error("API responded " + res.status + (msg ? " — " + msg : ""));
+        err.name = "ApiError";
+        err.status = res.status;
+        err.quota = (body?.error?.details || [])
+          .flatMap((d) => d.violations || [])[0] || null; // google.rpc.QuotaFailure
+        throw err;
       }
       return res.json();
     } catch (err) {
-      if (err.name === "AbortError") throw new Error("Timed out after " + TIMEOUT_MS / 1000 + "s");
+      if (err.name === "AbortError") { const e = new Error("Timed out after " + TIMEOUT_MS / 1000 + "s"); e.name = "TimeoutError"; throw e; }
       throw err;
     } finally {
       clearTimeout(timer);
@@ -78,7 +87,7 @@ Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day).
     });
     const text = data?.choices?.[0]?.message?.content;
     if (!text) throw new Error("Empty response from Pollinations");
-    return text;
+    return { text, model: "pollinations/openai", usage: data?.usage || {} };
   }
 
   function isValidKey(k) {
@@ -89,18 +98,30 @@ Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day).
     if (!isValidKey(apiKey)) {
       throw new Error('Gemini key missing or malformed (AI Studio keys start with "AIza" or "AQ.")');
     }
-    const data = await postJSON(GEMINI_URL + "?key=" + encodeURIComponent(apiKey.trim()), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: buildPrompt(ev) }] }],
-        generationConfig: { temperature: 0.6, responseMimeType: "application/json" },
-      }),
+    const body = JSON.stringify({
+      contents: [{ parts: [{ text: buildPrompt(ev) }] }],
+      generationConfig: { temperature: 0.6, responseMimeType: "application/json" },
     });
-    const parts = data?.candidates?.[0]?.content?.parts;
-    const text = Array.isArray(parts) ? parts.map((p) => p.text || "").join("") : "";
-    if (!text) throw new Error("Empty response from Gemini");
-    return text;
+    let lastErr;
+    for (const model of GEMINI_MODELS) {
+      try {
+        const data = await postJSON(GEMINI_BASE + model + ":generateContent?key=" + encodeURIComponent(apiKey.trim()), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+        });
+        const parts = data?.candidates?.[0]?.content?.parts;
+        const text = Array.isArray(parts) ? parts.map((p) => p.text || "").join("") : "";
+        if (!text) { lastErr = new Error("Gemini (" + model + ") replied empty"); continue; }
+        return { text, model, usage: data?.usageMetadata || {} };
+      } catch (err) {
+        lastErr = err;
+        // Fall through to the next model on quota / deprecation-routing / access errors
+        const retryOtherModel = err.name === "ApiError" && [403, 404, 429].includes(err.status);
+        if (!retryOtherModel) throw err;
+      }
+    }
+    throw lastErr || new Error("All Gemini models failed");
   }
 
   async function fetchDraft(ev, opts = {}) {
@@ -111,21 +132,41 @@ Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day).
   /* ---------- Connectivity ping (small, fast, no plan needed) ---------- */
   async function ping(provider, geminiKey) {
     const t0 = Date.now();
-    let text;
+    let text, usedModel;
     if (provider === "gemini") {
-      if (!geminiKey || !GEMINI_KEY_HINT.test(geminiKey.trim())) {
-        throw new Error('Gemini key missing or malformed (keys start with "AIza")');
+      if (!isValidKey(geminiKey)) {
+        throw new Error('Gemini key missing or malformed (keys start with "AIza" or "AQ.")');
       }
-      const data = await postJSON(GEMINI_URL + "?key=" + encodeURIComponent(geminiKey.trim()), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: "Reply with exactly one word: OK" }] }],
-          generationConfig: { temperature: 0, maxOutputTokens: 8 },
-        }),
-      });
-      const parts = data?.candidates?.[0]?.content?.parts;
-      text = Array.isArray(parts) ? parts.map((p) => p.text || "").join("") : "";
+      let lastErr;
+      for (const model of GEMINI_MODELS) {
+        try {
+          const data = await postJSON(GEMINI_BASE + model + ":generateContent?key=" + encodeURIComponent(geminiKey.trim()), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: "Reply with exactly one word: OK" }] }],
+              generationConfig: { temperature: 0, maxOutputTokens: 8 },
+            }),
+          });
+          const parts = data?.candidates?.[0]?.content?.parts;
+          text = Array.isArray(parts) ? parts.map((p) => p.text || "").join("") : "";
+          if (!text) { lastErr = new Error("Gemini (" + model + ") replied empty"); continue; }
+          usedModel = model;
+          break;
+        } catch (err) {
+          lastErr = err;
+          const tryNext = err.name === "ApiError" && [403, 404, 429].includes(err.status);
+          if (!tryNext) throw err;
+        }
+      }
+      if (!text) {
+        if (lastErr?.quota) {
+          const e = new Error("Quota exhausted: " + lastErr.quota.quotaId + " (limit " + lastErr.quota.quotaValue + " — resets midnight Pacific)");
+          e.quota = lastErr.quota;
+          throw e;
+        }
+        throw lastErr || new Error("All Gemini models failed");
+      }
     } else {
       const data = await postJSON(POLLINATIONS_URL, {
         method: "POST",
@@ -143,7 +184,7 @@ Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day).
     if (!String(text).trim()) {
       return { ok: false, reachable: true, ms, sample: "API responded, but the reply was empty" };
     }
-    return { ok: true, reachable: true, ms, sample: String(text).trim().slice(0, 40) };
+    return { ok: true, reachable: true, ms, model: usedModel || "pollinations/openai", sample: String(text).trim().slice(0, 40) };
   }
 
   /* ---------- Robust JSON extraction ---------- */
@@ -256,7 +297,7 @@ Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day).
   /* ---------- Public: returns a plan draft or throws ---------- */
   async function draftPlan(eventData, opts = {}) {
     const { Mastermind } = window.AgentTrio;
-    const text = await fetchDraft(eventData, opts);
+    const { text, model, usage } = await fetchDraft(eventData, opts);
     const json = extractJSON(text);
     const schedule = normSchedule(json.schedule);
     const budget = normBudget(json.budget, eventData.budget);
@@ -269,6 +310,7 @@ Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day).
       steps: Mastermind.breakTask(eventData), // Mastermind stays deterministic — honest
       schedule, budget, checklist,
       provider: opts.provider === "gemini" ? "gemini" : "pollinations",
+      aiStats: { model, tokens: usage?.totalTokenCount ?? usage?.total_tokens ?? null },
     };
   }
 
