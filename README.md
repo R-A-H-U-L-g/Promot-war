@@ -1,5 +1,7 @@
 # 🤖 Planora — The Agent Trio | AI Event Planner
 
+[![CI](https://github.com/R-A-H-U-L-g/Promot-war/actions/workflows/ci.yml/badge.svg)](https://github.com/R-A-H-U-L-g/Promot-war/actions/workflows/ci.yml)
+
 A premium SaaS-style web app where **three AI agents work as a team** to create a practical, checked and ready-to-use event plan.
 
 > **Problem:** Organising an event by hand takes time, and problems like overspending, clashing timings or forgotten items show up too late. A single AI can draft a plan quickly, but it may not catch its own mistakes.
@@ -61,9 +63,10 @@ Promot-war/
 ├── scripts/
 │   └── screenshot.js   ← 16:9 capture of the real page (uses your installed Chrome)
 ├── tests/
-│   └── judges-acceptance.test.js  ← 125 DOM tests incl. SEC1–21, A11Y1–33, OPT1–26
+│   └── judges-acceptance.test.js  ← 155 DOM tests: SEC×21, A11Y×42, OPT×27, BND×20, T×29
 ├── tools/
-│   └── measure-esc.js  ← dev-only perf harness: proves the esc() and DOM-query numbers
+│   ├── measure-esc.js  ← dev-only perf harness: proves the esc() and DOM-query numbers
+│   └── measure-dom.js  ← dev-only: DOM-write counts (78 → 2 for key typing)
 ├── types/
 │   └── globals.d.ts    ← dev-only shape of AgentTrio/LiveAI for `tsc` (never shipped)
 ├── tsconfig.json       ← dev-only typecheck of the three scripts (no build step, no emit)
@@ -71,12 +74,13 @@ Promot-war/
 ├── OPTIMIZATION_REPORT.md ← 9-phase audit: issues found, fixes, measurements, limits
 ├── package.json        ← dev-only: jsdom + eslint + typescript. Runtime dependencies: none
 ├── vercel.json         ← zero-config static deploy + security response headers
+├── .github/workflows/ci.yml ← CI: lint + typecheck + 155 tests + static smoke test
 ├── JUDGES_REPORT.md    ← 5-judge evaluation (86/100) + post-report hardening log
 └── README.md           ← This file
 ```
 
 **Why this structure?** Simple and maintainable:
-- `tests/judges-acceptance.test.js` = 125 end-to-end DOM tests (`npm install && npm test`)
+- `tests/judges-acceptance.test.js` = 155 end-to-end DOM tests (`npm install && npm test`)
 - `OPTIMIZATION_REPORT.md` = before/after audit with reproducible measurements (`node tools/measure-esc.js`)
 - `JUDGES_REPORT.md` = full 5-judge evaluation: 10 bugs found & fixed, 86/100, plus the hardening pass
 - `agents.js` = pure logic (testable separately, no UI code)
@@ -134,9 +138,9 @@ Static browser app — there is no server, no cookie, no session, no database. W
 
 ```bash
 npm install        # dev-only: jsdom + eslint + typescript (the app itself has zero dependencies)
-npm test           # 125 acceptance tests: 3 views, form, agents, budget maths, schedule,
+npm test           # 155 acceptance tests: 3 views, form, agents, budget maths, schedule,
                    # checklist, export, refresh recovery, 3 live-agent calls,
-                   # SEC1–21, A11Y1–33, OPT1–26
+                   # SEC×21, A11Y×42, OPT×27, BND×20, T×29 (live AI calls included)
 npm run lint       # eslint over js/, tests/ and tools/ — currently 0 problems
 npm run typecheck  # tsc --checkJs against the three scripts — currently 0 errors (was 83)
 npm run measure    # before/after numbers for the efficiency claims in OPTIMIZATION_REPORT.md
@@ -176,6 +180,22 @@ This is a static website — deploy anywhere for free:
 1. Click the button above (or go to [vercel.com/new](https://vercel.com/new) → Import `R-A-H-U-L-g/Promot-war`)
 2. Vercel detects a static site via `vercel.json` — **no build command, no output dir, no env vars needed**
 3. Deploy → you get `https://<project>.vercel.app` in ~30 seconds, HTTPS + CDN included
+
+**Live instances (both from `main`):**
+
+| Host | URL | Notes |
+|---|---|---|
+| Vercel | https://promotwar.vercel.app/ | `vercel.json` supplies the security headers |
+| GitHub Pages | https://r-a-h-u-l-g.github.io/Promot-war/ | same static files; GitHub's own headers, no CSP header (the `<meta>` CSP still applies) |
+
+Check the headers actually arrived (they are the one claim here that a sandbox cannot verify):
+
+```bash
+curl -sI https://promotwar.vercel.app/ | grep -iE 'content-security|x-content-type|x-frame|referrer|permissions|cross-origin|strict-transport'
+```
+
+If a merge to `main` does not appear on the site within a minute, trigger **Deployments → Refresh** (or
+push again): Vercel caches the static build, and a stale build was observed once after merging PR #12.
 
 > Note: the Gemini key is never deployed — visitors either paste their own (browser localStorage) or use the keyless 🌐 Pollinations mode.
 

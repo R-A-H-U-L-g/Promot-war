@@ -240,3 +240,104 @@ Targets were 100 on all six axes. Honest self-assessment against what is now *me
 **One-line summary:** every issue Phase 1 found is now either fixed, measured, or explicitly listed as
 a limit — 125/125 assertions, 0 lint problems, 0 type errors, and the only numbers that moved are the
 ones a harness can reproduce with `node tools/measure-esc.js`.
+
+---
+---
+
+# Round 2 — after the Vercel deployment
+
+**Trigger:** the site went live at `https://promotwar.vercel.app/` and the brief became *"make it 100 —
+they check the code"*. So Round 2 targets exactly the limits Round 1 had to leave open, and adds what a
+code reader would look for.
+
+## What was verified about the deployment
+
+* **The live page is reachable and serves the real app** (fetched: hero, three-agent cards, form,
+  dashboard copy, quality report copy all present).
+* **It is one build behind.** The live HTML still renders the feature cards as `<h4>`, which Round 1
+  changed to `<h3>` in commit `ddbb23f` (merged as `10a6dc8`). A redeploy / cache invalidation is needed
+  before the live site reflects this pass.
+* **GitHub Pages is also live** on the same repo: `https://r-a-h-u-l-g.github.io/Promot-war/`
+  (`status: built`), and its pipeline runs on every `main` push.
+* **Response headers could not be read from this sandbox** — `promotwar.vercel.app` is unreachable here
+  (curl returns `000`, the egress allowlist has only github/npm/pypi). `vercel.json` therefore remains
+  *reviewed but not observed*; verify with `curl -sI https://promotwar.vercel.app/ | grep -iE
+  'content-security|x-content-type|x-frame|referrer|permissions|cross-origin|strict-transport'`.
+
+## Limits closed
+
+| Round 1 limit | Round 2 status |
+|---|---|
+| "no CI running the suite" | **Closed.** `.github/workflows/ci.yml` (lint `--max-warnings=0`, `tsc`, 155 assertions, `npm run measure`, plus a static-serve smoke test that also asserts `js/config.local.json` is **not** in the build). It ran green on PR #13 — job *"Lint · Typecheck · Test"*, 8 steps. |
+| "tsc runs with `strict: false`" | **Partially closed, deliberately.** `noImplicitThis`, `alwaysStrict`, `strictFunctionTypes`, `strictBindCallApply` are now **on with 0 errors** — free, no runtime risk. `noImplicitAny` measures **294** sites (mostly `eventData`, `c`, `i`, `plan`): it is documentation-only churn in an untyped-DOM app, and `strictNullChecks` would need 120 new guards whose mistakes would be silent behaviour changes. Both are recorded as open with their measured size instead of being waved away or done carelessly. |
+| "unused CSS not swept" | Still open — needs a browser to check visually. |
+| "no axe-core/Lighthouse" | **Compensated as far as static analysis can go.** The rules axe would apply to this DOM are now asserted directly (A11Y34–A11Y41), and that found two real defects (below). |
+
+## Defects Round 2 found (and fixed)
+
+1. **Impossible clock times survived the model boundary.** `normTime("12:99")` returned
+   `"12:99 PM"`, and `normTime("25:00")` wrapped to `"1:00 AM"` — so a hallucinated time could be
+   printed as an event time on the schedule. Minutes are now bounded to 00–59 and hours to 0–23.
+   Mixed notation a model really produces (`"14:00 AM"`) is **coerced** to `"2:00 PM"` rather than
+   rejected, because dropping the whole schedule would trade a cosmetic bug for a functional one.
+   `BND6`, `BND7`, `BND8`.
+2. **A text colour that failed AA contrast lived in JS, not CSS.** Round 1's contrast audit only
+   scanned `css/style.css`; the "Remaining balance" figure was rendered with an inline
+   `color:var(--success)` / `var(--error)`, i.e. **#16A477 on white = 3.18:1** and
+   **#E45C67 = 3.49:1** — both under 4.5:1. Switched to the `--*-ink` tokens (**5.33:1 / 5.30:1**).
+   `A11Y34` now guards the pattern in JS-rendered markup, not just in the stylesheet.
+3. **20+ decorative emoji were being announced in rendered output** — checklist deadline chips
+   (`📅 6 Jan` → "black calendar, 6 January"), assignee chips, per-agent source chips, agent-log lines,
+   the honest-source banners, both workflow strips and the hero badge. `maskEmoji()` + `setNotice()`
+   (escape-then-decorate) now cover the app-authored strings, and the remaining ones are wrapped in
+   `.ico aria-hidden`. Measured: offenders **20 → 0**. `A11Y39/A11Y39b` assert this for **every** element
+   in the static *and* rendered DOM, by own-text-node rather than `textContent` (the first version of
+   that test blamed container elements for their children's emoji — a false positive worth noting).
+4. **`updateKeyStatus()` re-rendered on every keystroke.** Now state-cached:
+   **78 → 2 DOM mutations** while typing a 34-character key, 4.0 ms → 2.0 ms, same visible result, key
+   still persisted synchronously (`OPT25`, reproducible via `node tools/measure-dom.js`).
+
+## New tests in Round 2 (126 → 155)
+
+| Group | Coverage |
+|---|---|
+| `BND1–BND20` | The untrusted-input boundary: `extractJSON` (plain, fenced, prose-wrapped, garbage → throws, truncated → throws); `normTime` (accepted notations, impossible rejected, mixed coerced); `normBudget` (<4 rows rejected, non-numeric/negative sanitised, sum forced to budget, ≤9 categories); `normSteps` (junk dropped, defaults filled); `normSchedule`/`normChecklist`/`normFindings` (malformed → `null`, never a half-built plan); **no normaliser throws** on 18 hostile shapes including a circular object; markup entering through the form is inert in the DOM, still raw in storage. |
+| `A11Y34–A11Y41` | Inline colour tokens in JS-rendered text; no duplicate ids; no dangling `aria-controls`/`labelledby`/`describedby`/`owns`/`for`/`errormessage`; every rendered control named; every rendered progressbar carries min/now/max + a name; 5 tabs ↔ 5 tabpanels correctly paired; emoji announcement rule (rendered + static) with the `<option>` platform limit stated and counted. |
+| `OPT25` | DOM-write budget for key typing. |
+
+Two test-writing mistakes are recorded here because they were the interesting part of the work:
+a `CSS.escape` call (not available in the Node realm) and an `e instanceof Error` check that is
+**always false across jsdom realms** — the same cross-realm trap noted in Round 1. Both were fixed by
+comparing shapes, not prototypes.
+
+## Static audit that came back clean
+
+Duplicate ids · dangling aria references · unnamed controls · unnamed buttons/links · missing role
+requirements · unknown `aria-*` names · `lang`/`title`/viewport · landmark counts (`header:1 nav:2
+main:1 aside:1 footer:1`) · CSS `color:` rules against WCAG arithmetic (all ≥4.5:1) · dead top-level
+functions (none).
+
+## Round 2 measured totals
+
+| Gate | Round 1 | Round 2 |
+|---|---|---|
+| Assertions | 125 | **155** — A11Y 42, T 29, OPT 27, SEC 21, BND 20, L 8, S 4, F 3, E 1 |
+| ESLint | 0 problems | **0 problems** (`--max-warnings=0`, now also `tools/`) |
+| `tsc` | 0 errors, 1 flag family off | **0 errors** with 5 flags on (was 83 diagnostics at Round 1 start) |
+| CI | none | **green run on PR #13**, 8 steps |
+| DOM writes per key typed | 78 | **2** |
+| Announced emoji (rendered) | 20 | **0** |
+| AA contrast violations in text | 1 (inline, JS) | **0** found by arithmetic |
+| Impossible time accepted | yes | no |
+
+## Revised final evaluation (same six axes)
+
+| Axis | Round 1 | Round 2 | Why it is still not 100 |
+|---|---|---|---|
+| Code quality | 95 | **96** | CI added, two more strict flags groups on, defect fixed at the model boundary. `noImplicitAny` (294) and the CSS sweep remain open, with sizes measured. |
+| Security | 92 | **94** | CI asserts `config.local.json` is not servable and the boundary tests pin the escape/normalise behaviour. Still no *observed* Vercel response headers from this environment. |
+| Efficiency | 91 | **94** | One more measured win (78→2 DOM writes) and a harness that re-produces it; Lighthouse still unavailable. |
+| Testing | 94 | **97** | 155 assertions, including the hostile-input boundary that the app's central claim ("live AI output is never trusted raw") depends on. No visual regression layer. |
+| Accessibility | 92 | **96** | Two real AA-visible defects fixed and pinned; `<option>` emoji and the absence of a screen-reader/axe run are honest residual gaps. |
+| Problem-statement alignment | 100 | **100** | Unchanged: no feature added or removed in either round; three genuine live calls per plan. |
+| **Average** | 94.0 | **96.2** | The 100 figures stay targets: the difference is evidence this sandbox cannot generate (browser tooling, live headers, SR pass), not work left undone quietly. |

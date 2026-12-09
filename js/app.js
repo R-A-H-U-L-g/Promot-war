@@ -218,32 +218,32 @@ testBtn.addEventListener("click", async () => {
   testRes.hidden = false;
   if (mode === "demo") {
     testRes.className = "test-res ok";
-    testRes.textContent = "🧪 Demo Mode uses no connection — nothing to test. It always works offline.";
+    setNotice(testRes, "🧪 Demo Mode uses no connection — nothing to test. It always works offline.");
     return;
   }
   if (mode === "gemini" && !getGeminiKey()) {
     testRes.className = "test-res err";
-    testRes.textContent = askForGeminiKey("Paste your Gemini API key first (free at aistudio.google.com/apikey), or switch to Live AI without a key or Demo Mode.");
+    setNotice(testRes, askForGeminiKey("Paste your Gemini API key first (free at aistudio.google.com/apikey), or switch to Live AI without a key or Demo Mode."));
     return;
   }
   /** @type {HTMLButtonElement} */ (testBtn).disabled = true;
   testRes.className = "test-res";
-  testRes.textContent = "⏳ Pinging the live API from your browser…";
+  setNotice(testRes, "⏳ Pinging the live API from your browser…");
   try {
     const r = await LiveAI.ping(mode, getGeminiKey());
     if (mode === "gemini") trackGeminiRequests(1);
     if (r.ok) {
       testRes.className = "test-res ok";
       const q = mode === "gemini" ? ` · today: ${geminiQuota().count}/${MEASURED_RPD} used` : "";
-      testRes.textContent = `✅ ${r.model} is live — replied "${r.sample}" in ${r.ms}ms${q}. Ready to generate!`;
+      setNotice(testRes, `✅ ${r.model} is live — replied "${r.sample}" in ${r.ms}ms${q}. Ready to generate!`);
     } else {
       testRes.className = "test-res err";
-      testRes.textContent = `⚠️ API reachable, but replied empty (${r.ms}ms). Try again or use another mode.`;
+      setNotice(testRes, `⚠️ API reachable, but replied empty (${r.ms}ms). Try again or use another mode.`);
     }
   } catch (err) {
     if (mode === "gemini") trackGeminiRequests(1);
     testRes.className = "test-res err";
-    testRes.textContent = `❌ Failed: ${err.message}. Generate will auto-fall-back to Demo Mode (labelled).`;
+    setNotice(testRes, `❌ Failed: ${err.message}. Generate will auto-fall-back to Demo Mode (labelled).`);
   }
   /** @type {HTMLButtonElement} */ (testBtn).disabled = false;
 });
@@ -253,13 +253,13 @@ function renderPlannerBanner() {
   const mode = getAiMode();
   if (mode === "gemini") {
     b.className = "demo-banner live";
-    b.innerHTML = "<strong>🔑 Gemini Live AI selected</strong> — All three agents (🧠 Mastermind · 🛠️ Workhorse · 😈 Devil's Advocate) each make a real call to <b>Google's generativelanguage.googleapis.com</b> (≈" + liveCallsPerPlan + " requests per plan) from your browser using your own free AI Studio key. The key stays in this browser only — never in the repo, never on a server. No key or API down → labelled fallback.";
+    b.innerHTML = maskEmoji("<strong>🔑 Gemini Live AI selected</strong> — All three agents (🧠 Mastermind · 🛠️ Workhorse · 😈 Devil's Advocate) each make a real call to <b>Google's generativelanguage.googleapis.com</b> (≈" + liveCallsPerPlan + " requests per plan) from your browser using your own free AI Studio key. The key stays in this browser only — never in the repo, never on a server. No key or API down → labelled fallback.");
   } else if (mode === "pollinations") {
     b.className = "demo-banner live";
-    b.innerHTML = "<strong>🌐 Live AI selected</strong> — Your event details (only the form fields) are sent to the free Pollinations.ai API from your browser. If it's unreachable, Planora automatically falls back to Demo Mode and labels it clearly.";
+    b.innerHTML = maskEmoji("<strong>🌐 Live AI selected</strong> — Your event details (only the form fields) are sent to the free Pollinations.ai API from your browser. If it's unreachable, Planora automatically falls back to Demo Mode and labels it clearly.");
   } else {
     b.className = "demo-banner";
-    b.innerHTML = "<strong>🧪 Demo Mode selected</strong> — No external API is contacted. Plans are generated locally in your browser using smart templates, and labelled as sample output.";
+    b.innerHTML = maskEmoji("<strong>🧪 Demo Mode selected</strong> — No external API is contacted. Plans are generated locally in your browser using smart templates, and labelled as sample output.");
   }
 }
 
@@ -349,6 +349,21 @@ $("notifBtn").addEventListener("click", () => {
 })();
 
 /* ---------- Agent status helpers ---------- */
+/* Pictographs are decoration, not content: read literally, "📅 6 Jan" becomes
+   "black calendar, 6 January" twenty times in a checklist. Any app-authored
+   string that reaches the DOM gets its emoji runs wrapped in an aria-hidden
+   span. Input must already be escaped (esc()) — this only adds markup. */
+/* Every app-authored status string that reaches the DOM goes through here:
+   esc() so nothing can inject, then maskEmoji() so decoration is not announced. */
+function setNotice(el, text) {
+  el.innerHTML = maskEmoji(esc(text));
+}
+
+const EMOJI_RUN = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{26FF}\u{FE0F}]+/gu;
+function maskEmoji(safeHtml) {
+  return String(safeHtml).replace(EMOJI_RUN, (run) => '<span class="ico" aria-hidden="true">' + run + "</span>");
+}
+
 function setStatus(agent, state, message) {
   const statusEl = $("status-" + agent);
   const msgEl = $("msg-" + agent);
@@ -356,7 +371,8 @@ function setStatus(agent, state, message) {
   const progressEl = $("progress-" + agent);
   const labels = { waiting: "Waiting", working: "Working", reviewing: "Reviewing", approved: "Approved ✓", issue: "Issue!" };
   const progress = { waiting: "0%", working: "55%", reviewing: "75%", approved: "100%", issue: "40%" };
-  statusEl.textContent = labels[state] || state;
+  // same rule as the message line: the ✓ is decoration, so it is aria-hidden
+  statusEl.innerHTML = maskEmoji(esc(labels[state] || state));
   statusEl.className = "status " + state;
   // the status word is also carried by colour, so name the agent + state in text
   cardEl.setAttribute("aria-label", `${agent} agent — ${labels[state] || state}`);
@@ -367,11 +383,11 @@ function setStatus(agent, state, message) {
     const wrap = progressEl.closest("[role='progressbar']") || progressEl.parentElement;
     if (wrap && wrap.getAttribute("role") === "progressbar") wrap.setAttribute("aria-valuenow", String(parseInt(progress[state] || "0%", 10)));
   }
-  if (message) msgEl.textContent = message;
+  if (message) msgEl.innerHTML = maskEmoji(esc(message));   // esc first, then decoration only
 }
 
 function log(agent, html) {
-  announce(String(html).replace(/<[^>]*>/g, ""));
+  announce(String(html).replace(/<[^>]*>/g, ""));   // speech never contains emoji or tags
   const box = $("agentLog");
   const empty = box.querySelector(".log-empty");
   if (empty) empty.remove();
@@ -379,7 +395,7 @@ function log(agent, html) {
   div.className = "log-entry " + agent;
   const names = { mastermind: `<span aria-hidden="true">🧠</span> Mastermind`, workhorse: `<span aria-hidden="true">🛠️</span> Workhorse`, devil: `<span aria-hidden="true">😈</span> Devil's Advocate`, system: `<span aria-hidden="true">⚙️</span> System` };
   // html callers embed <b> tags deliberately; raw user/model data must come pre-escaped with esc()
-  div.innerHTML = `<strong>${names[agent] || agent}:</strong> ${html}`;
+  div.innerHTML = `<strong>${names[agent] || agent}:</strong> ${maskEmoji(html)}`;
   box.appendChild(div);
   box.scrollTop = box.scrollHeight;
 }
@@ -577,8 +593,8 @@ async function askWorkhorse(eventData, mode, steps, ctx, cb) {
 /* Render Mastermind's steps with honest per-source badges */
 function renderSteps(plan) {
   const badge = plan.liveCalls && plan.liveCalls.mastermind
-    ? '<span class="step-src live">🌐 live AI</span>'
-    : '<span class="step-src local">🧠 local logic</span>';
+    ? '<span class="step-src live"><span class="ico" aria-hidden="true">🌐</span> live AI</span>'
+    : '<span class="step-src local"><span class="ico" aria-hidden="true">🧠</span> local logic</span>';
   $("stepsList").innerHTML = plan.steps.map((s) =>
     `<li><b>${esc(s.title)}</b> — ${esc(s.reason)} <span class="assignee">→ ${esc(s.assignee)}</span> ${badge}</li>`).join("");
 }
@@ -902,7 +918,7 @@ function renderSchedule(schedule) {
         </div>
         <strong contenteditable="true" spellcheck="false" data-order="${Number(s.order) || 0}" title="Click to edit">${esc(s.title)}</strong>
         <p>${esc(s.desc)}</p>
-        <div class="timeline-assignee">👥 Assigned: ${esc(s.assigned)}</div>
+        <div class="timeline-assignee"><span class="ico" aria-hidden="true">👥</span> Assigned: ${esc(s.assigned)}</div>
       </div>
     </div>`).join("");
   attachScheduleEditing();
@@ -930,7 +946,7 @@ function renderBudget(budget) {
   $("budgetSummary").innerHTML = `
     <div class="row"><span>Allocated (estimated)</span><strong>${AgentTrio.formatINR(sum)}</strong></div>
     <div class="row"><span>Your budget</span><strong>${AgentTrio.formatINR(budget.total)}</strong></div>
-    <div class="row"><span>Remaining balance</span><strong style="color:${remaining < 0 ? "var(--error)" : "var(--success)"}">${AgentTrio.formatINR(remaining)}</strong></div>
+    <div class="row"><span>Remaining balance</span><strong style="color:${remaining < 0 ? "var(--error-ink)" : "var(--success-ink)"}">${AgentTrio.formatINR(remaining)}</strong></div>
     <div class="row total"><span>Total estimated</span><span>${AgentTrio.formatINR(sum)}</span></div>`;
 
   drawDonut(budget.categories, sum);
@@ -1005,8 +1021,8 @@ function renderChecklist(checklist) {
           <span class="task-name">${esc(item.task)}</span>
           <span class="check-meta">
             <span class="priority ${PRIO_CLASSES.includes(item.priority) ? item.priority : "medium"}">${esc(item.priority)}</span>
-            <span class="check-tag">📅 ${dStr}</span>
-            <span class="check-tag">👥 ${esc(item.assigned)}</span>
+            <span class="check-tag"><span class="ico" aria-hidden="true">📅</span> ${dStr}</span>
+            <span class="check-tag"><span class="ico" aria-hidden="true">👥</span> ${esc(item.assigned)}</span>
           </span>
         </label>`;
       }).join("")}
@@ -1084,7 +1100,7 @@ function renderQuality(report, revisionLog) {
   const lc = currentPlan && currentPlan.liveCalls ? currentPlan.liveCalls : null;
   const setChip = (agent, text, cls) => {
     const el = $("chip-" + agent);
-    if (el) { el.textContent = text; el.className = "status " + cls; }
+    if (el) { setNotice(el, text); el.className = "status " + cls; }
   };
   if (lc && lc.mastermind !== undefined) {
     setChip("mastermind", lc.mastermind ? "🌐 Live call ✓" : "🧠 Local logic", lc.mastermind ? "approved" : "waiting");
@@ -1197,7 +1213,7 @@ function renderSourceBanner(plan) {
     dash.innerHTML = `<strong>🧪 Demo Mode (fallback)</strong> — The live API (${providerName(plan.fallbackMode || "pollinations")}) was unavailable (<i>${esc(plan.fallbackReason || "network error")}</i>), so this plan was generated from <b>local templates</b>. We won't pretend it came from a live model. Quality checks ran locally as usual.${quota}`;
   } else {
     dash.className = "demo-banner";
-    dash.innerHTML = "<strong>🧪 Demo Mode</strong> — Sample-generated plan (local templates, no live AI API used). Quality checks below actually ran on this plan — we never claim verification that didn't happen.";
+    dash.innerHTML = maskEmoji("<strong><span class='ico' aria-hidden='true'>🧪</span> Demo Mode</strong> — Sample-generated plan (local templates, no live AI API used). Quality checks below actually ran on this plan — we never claim verification that didn't happen.");
   }
 }
 

@@ -646,6 +646,178 @@ const auditDraft = { findings: [{ severity: "medium", title: "Noise permission f
   })();
   t("OPT27 esc() throughput stays under the 400ms/60k-calls budget (" + bench + "ms)", bench < 400);
 
+
+  /* ---------- BND: the untrusted-input boundary (live model output) ---------- */
+  // Everything below feeds LiveAI the kind of thing a model actually returns:
+  // prose around JSON, wrong types, impossible clock times, negative money.
+  const L = wLive.LiveAI;
+  t("BND1 extractJSON parses a plain JSON body", JSON.stringify(L.extractJSON('{"a":1}')) === '{"a":1}');
+  t("BND2 extractJSON unwraps a fenced ```json block", JSON.stringify(L.extractJSON('```json\n{"a":2}\n```')) === '{"a":2}');
+  t("BND3 extractJSON finds an object inside conversational prose", JSON.stringify(L.extractJSON('Sure! Here is the plan: {"a":[1,2]} hope it helps')) === '{"a":[1,2]}');
+  t("BND4 extractJSON throws on garbage instead of inventing a plan", (() => { try { L.extractJSON("no json here"); return false; } catch (e) { return /not valid JSON/i.test(e.message); } })());
+  t("BND5 extractJSON throws on truncated JSON", (() => { try { L.extractJSON('{"a":1'); return false; } catch (e) { return true; } })());
+
+  t("BND6 normTime accepts the notations models really emit", ["09:30 AM", "9:30 AM", "13:45", "23:59", "0:00", "11:30pm", "02:30 PM", "all day"].map((v) => L.normTime(v)).every(Boolean));
+  t("BND7 normTime rejects impossible clock readings (12:99, 25:00, 9:5, junk, non-strings)", [ "12:99", "25:00", "9:5", "8:0", "9:30 X", "00:75", "", "tonight", null, 12, {}, []].every((v) => L.normTime(v) === null));
+  t("BND8 normTime coerces mixed notation instead of dropping the whole schedule", L.normTime("14:00 AM") === "2:00 PM" && L.normTime("12:30 AM") === "12:30 AM" && L.normTime("12:30 PM") === "12:30 PM");
+
+  t("BND9 normBudget refuses a thin answer (<4 categories) so local math survives", L.normBudget({ categories: [{ name: "A", amount: 10 }, { name: "B", amount: 10 }, { name: "C", amount: 10 }] }, 100) === null);
+  t("BND10 normBudget never renders NaN: it rejects or sanitises", (() => {
+    const out = L.normBudget({ categories: [
+      { name: "Catering", amount: "1000;alert(1)" }, { name: "Decor", amount: -500 },
+      { name: "AV", amount: 40 }, { name: "Marketing", amount: 30 }, { name: "Contingency", amount: 30 }, { name: "Logistics", amount: 0 },
+    ] }, 100);
+    // three of those six rows are unusable, so the honest answer is "not usable"
+    // (null -> local splitBudget survives). Either way nothing non-finite escapes.
+    if (out === null) return true;
+    return out.categories.every((c) => Number.isFinite(c.amount) && c.amount >= 0 && Number.isFinite(c.percent) && c.percent >= 0 && c.percent <= 100);
+  })());
+  t("BND10b normBudget keeps a clean four-row answer and sanitises the amounts", (() => {
+    const out = L.normBudget({ categories: [
+      { name: "  Catering & <b>Co</b>  ", amount: "18000" }, { name: "Decor", amount: -500 },
+      { name: "AV", amount: 7000.6 }, { name: "Marketing", amount: 5000 }, { name: "Contingency", amount: "3e3" },
+    ] }, 30000);
+    return !!out && out.categories.every((c) => Number.isInteger(c.amount) && c.amount >= 0) && out.categories.reduce((s, c) => s + c.amount, 0) === 30000 && out.categories.every((c) => c.name.length <= 40);
+  })());
+  t("BND11 normBudget forces the split to sum to the stated budget", (() => {
+    const out = L.normBudget({ categories: [{ name: "A", amount: 10 }, { name: "B", amount: 20 }, { name: "C", amount: 30 }, { name: "D", amount: 40 }] }, 250);
+    return !!out && out.categories.reduce((s, c) => s + c.amount, 0) === 250;
+  })());
+  t("BND12 normBudget caps category count (a 30-item answer still fits the donut)", (() => {
+    const out = L.normBudget({ categories: Array.from({ length: 30 }, (_, i) => ({ name: "C" + i, amount: 10 })) }, 100);
+    return !!out && out.categories.length <= 9;
+  })());
+
+  t("BND13 normSteps keeps usable items and defaults the rest without throwing", (() => {
+    const out = L.normSteps(["a", null, {}, { title: "x" }, { title: "y", reason: "r", assignee: "a" }, { title: "z", reason: "r2", assignee: "a2" }]);
+    return Array.isArray(out) && out.every((r) => typeof r.title === "string" && r.title.length > 0) && out.length === 3;
+  })());
+  t("BND14 malformed schedule / checklist / findings answers return null, never a half-built plan", L.normSchedule([{ startTime: "9:00 AM", endTime: "10:00 AM", title: "A" }, { startTime: "bogus", endTime: "nope", title: "B" }, null]) === null && L.normChecklist([{ name: "G", items: [{ task: "t", priority: "CRITICAL", deadlineDays: "abc" }] }]) === null && L.normFindings([{ level: "FATAL", title: "T", detail: "D" }, null]) === null);
+
+  t("BND15 no normaliser throws on any hostile shape", (() => {
+    const junk = [null, undefined, 0, "", "[]", "{}", "[", "}", [], [1, 2, 3], [{ a: 1 }], NaN, Infinity, -Infinity, "99999999999999999999", { categories: "nope" }, { categories: [null, 1, "x"] }, Array.from({ length: 5000 }, (_, i) => ({ title: "t" + i }))];
+    const circular = { name: "loop" }; circular.self = circular;
+    const calls = [L.normSteps, L.normSchedule, L.normChecklist, L.normFindings];
+    for (const v of junk.concat([circular])) {
+      for (const fn of calls) { try { fn(v); } catch (e) { return false; } }
+      for (const fn of [L.normBudget]) { try { fn(v, 50000); } catch (e) { return false; } }
+      try { L.normTime(v); } catch (e) { return false; }
+      // NB: compare by shape, not `instanceof Error` — the throw comes from the
+      // jsdom realm, so the host realm's Error is not its prototype.
+      try { L.extractJSON(String(v)); } catch (e) { if (!e || typeof e.message !== "string") return false; }
+    }
+    return true;
+  })());
+
+  // Markup arriving through the input boundary (a hostile model answer or a
+  // pasted event name) must be escaped when rendered — and must still be stored
+  // raw, because escaping is a render concern, not a data concern. Demo mode keeps
+  // this deterministic; the escape path is the same one live output goes through.
+  const wXss = boot(null);
+  wXss.eval('showView("planner")');
+  const demoRadio = wXss.document.querySelector('input[name="aiSource"][value="demo"]');
+  demoRadio.checked = true;
+  demoRadio.dispatchEvent(new wXss.Event("change", { bubbles: true }));
+  fillForm(wXss, { name: '<img src=x onerror="alert(1)">', req: "<script>bad()</script> & \"quotes\"" });
+  submit(wXss);
+  await until(() => dashReady(wXss), 15000);
+  t("BND16 markup reaching a render is escaped, not executed", (() => {
+    const dash = wXss.document.getElementById("dashboardView");
+    const html = dash.innerHTML;
+    return !/<img src=x/i.test(html) && !/<script>bad/i.test(html) && dash.querySelectorAll("script").length === 0 && dash.querySelectorAll("img").length === 0;
+  })());
+  t("BND17 the hostile text is still visible as plain text, not silently dropped", (() => {
+    const overview = wXss.document.getElementById("overviewGrid").textContent;
+    return /<img src=x onerror="alert\(1\)">/.test(overview);
+  })());
+  t("BND18 the stored plan keeps the raw string (escape happens at render only)", (() => {
+    // `currentPlan` is a top-level `let`, which eval cannot reach (indirect eval
+    // keeps let/const in its own lexical scope) — so read it the way the app
+    // persists it: through localStorage.
+    const st = stored(wXss);
+    const raw = st && st.plan && st.plan.eventData.eventName;
+    return raw === '<img src=x onerror="alert(1)">' && wXss.AgentTrio.esc(raw).indexOf("<") === -1;
+  })());
+  t("BND19 requirements survive round-trip as inert text", (() => {
+    const st = stored(wXss);
+    const req = (st && st.plan && st.plan.eventData.requirements) || "";
+    const body = wXss.document.body.textContent;
+    return req.includes("<script>") && !/<script>bad/.test(wXss.document.getElementById("dashboardView").innerHTML) && wXss.document.querySelectorAll("script:not([src])").length === 0 && body.length > 0;
+  })());
+
+
+  /* ---------- A11Y34+: what axe-core would have caught in rendered markup ---------- */
+  const dash = wLive.document.getElementById("dashboardView");
+  t("A11Y34 JS-rendered text never uses the bright status hues (only --*-ink)", !/style="[^"]*color:\s*var\(--(success|warning|error)\)/.test(APP_CODE));
+  t("A11Y35 the rendered dashboard has no duplicate ids", (() => {
+    const seen = new Set(), dup = [];
+    for (const el of dash.querySelectorAll("[id]")) { if (seen.has(el.id)) dup.push(el.id); seen.add(el.id); }
+    return dup.length === 0 && seen.size > 5;
+  })());
+  t("A11Y36 no dangling aria-/for references after a render", (() => {
+    const byId = new Set(Array.from(wLive.document.querySelectorAll("[id]")).map((e) => e.id));
+    const bad = [];
+    for (const a of ["aria-controls", "aria-labelledby", "aria-describedby", "aria-owns", "for", "aria-errormessage"]) {
+      for (const el of dash.querySelectorAll("[" + a + "]")) {
+        for (const id of (el.getAttribute(a) || "").trim().split(/\s+/)) if (id && !byId.has(id)) bad.push(a + "=" + id);
+      }
+    }
+    return bad.length === 0;
+  })());
+  t("A11Y37 every rendered control has an accessible name", (() => {
+    const nameless = [];
+    for (const el of dash.querySelectorAll("input,select,textarea,button,a")) {
+      if (el.type === "hidden") continue;
+      const id = el.id || el.getAttribute("data-cat");
+      const labelled = (el.getAttribute("aria-label") || "").trim() || el.getAttribute("aria-labelledby")
+        || (el.id && wLive.document.querySelector('label[for="' + el.id + '"]')) || el.closest("label")
+        || (el.textContent || "").trim();
+      if (!labelled) nameless.push(el.tagName + "#" + (id || ""));
+    }
+    return nameless.length === 0 && dash.querySelectorAll("input,button").length > 3;
+  })());
+  t("A11Y38 every rendered progressbar exposes its value range and a name", (() => {
+    const bars = Array.from(dash.querySelectorAll('[role="progressbar"]'));
+    return bars.length >= 2 && bars.every((b) => b.hasAttribute("aria-valuemin") && b.hasAttribute("aria-valuenow") && b.hasAttribute("aria-valuemax") && ((b.getAttribute("aria-label") || b.getAttribute("aria-labelledby") || "").length > 0 || (b.textContent || "").trim().length > 0));
+  })());
+  // Precise rule: an element's OWN text nodes may not carry a pictograph unless
+  // that text sits in an aria-hidden subtree. Testing own text nodes (rather than
+  // textContent) avoids blaming a container for its descendants, and catches real
+  // offenders such as a button label — which is exactly what it found here.
+  // Scope line, stated rather than implicit: emoji proper (pictographs + misc
+  // symbols + variation selectors) must never be announced. Typographic arrows
+  // and dingbats (→ ← ↺ ↗ ✦ ✓) are deliberately NOT in scope — they are read as
+  // "right arrow", they carry wayfinding meaning in labels like "Generate Event
+  // Plan →", and no WCAG 2.2 AA criterion requires hiding them. maskEmoji() in
+  // app.js uses this same range, so runtime strings and static markup agree.
+  const PICTO = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{26FF}\u{FE0F}]/u;
+  const ownEmojiOffenders = (root) => {
+    const out = [];
+    for (const el of root.querySelectorAll("*")) {
+      if (el.tagName === "OPTION") continue;              // cannot contain markup — A11Y41
+      if (el.getAttribute("aria-hidden") === "true" || el.closest('[aria-hidden="true"]')) continue;
+      const own = Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.nodeValue || "").join("");
+      if (PICTO.test(own)) out.push(el.tagName + "." + el.className + ":" + own.trim().slice(0, 28));
+    }
+    return out;
+  };
+  const liveOffenders = ownEmojiOffenders(wLive.document);
+  if (liveOffenders.length) console.log("   rendered offenders:", liveOffenders.slice(0, 8).join(" | "));
+  t("A11Y39 no decorative emoji is read aloud in the rendered app", liveOffenders.length === 0);
+  const staticOffenders = ownEmojiOffenders(doc);
+  if (staticOffenders.length) console.log("   static offenders:", staticOffenders.slice(0, 8).join(" | "));
+  t("A11Y39b no decorative emoji is read aloud on the static page", staticOffenders.length === 0);
+  t("A11Y41 <option> is the only place an unwrapped pictograph remains", (() => {
+    const opts = Array.from(doc.querySelectorAll("option")).filter((o) => PICTO.test(o.textContent || ""));
+    // documented platform limit, counted: option text cannot carry markup
+    return opts.length >= 1 && ownEmojiOffenders(doc).length === 0;
+  })());
+  t("A11Y40 tab panels are reachable and labelled by their tab", (() => {
+    const tabs = Array.from(dash.querySelectorAll('[role="tab"]'));
+    const panels = Array.from(dash.querySelectorAll('[role="tabpanel"]'));
+    return tabs.length === 5 && panels.length === 5 && tabs.every((tb) => { const id = tb.getAttribute("aria-controls"); return !!id && wLive.document.getElementById(id) && wLive.document.getElementById(id).getAttribute("role") === "tabpanel"; }) && panels.every((pn) => (pn.getAttribute("aria-labelledby") || "").length > 0);
+  })());
+
   console.log("\n================ JUDGES' ACCEPTANCE SUITE ================");
   console.log(results.join("\n"));
   console.log("=========================================================");

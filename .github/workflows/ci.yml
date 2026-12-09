@@ -40,7 +40,7 @@ jobs:
       - name: TypeScript (tsc --checkJs, no emit)
         run: npm run typecheck
 
-      - name: Acceptance suite (126 jsdom assertions)
+      - name: Acceptance suite (155 jsdom assertions)
         run: npm test
 
       - name: Efficiency measurements (informational log)
