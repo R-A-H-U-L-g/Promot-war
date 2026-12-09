@@ -211,6 +211,11 @@
             <button type="button" class="link-btn" id="clearKeyBtn">Remove saved key</button>
           </label>
         </div>
+        <div class="source-actions">
+          <button type="button" class="btn-secondary btn-sm" id="testApiBtn">🔌 Test connection</button>
+          <span class="test-res" id="testResult" hidden></span>
+        </div>
+
         <p class="source-note" id="sourceNote">Live mode: your event details are sent from your browser to the selected AI API. If it is unreachable, Planora falls back to Demo Mode and labels it — the quality checks always run locally for real.</p>
         <p class="form-error" id="formError" hidden></p>
         <button type="submit" class="btn-gradient" id="generateBtn"><span class="btn-spinner" hidden></span><span class="btn-label">✦ Generate Event Plan →</span></button>
