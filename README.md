@@ -6,6 +6,18 @@ A premium SaaS-style web app where **three AI agents work as a team** to create 
 
 > **Solution:** Three agents — one plans, one builds, one double-checks.
 
+### 📸 16:9 screenshots (for submissions / slides)
+
+Real captures need a browser, so run this on your machine — it uses your installed Chrome (no Chromium download) and writes exactly 16:9 PNGs at 3840×2160:
+
+```bash
+npm i playwright                                   # once
+node scripts/screenshot.js http://localhost:8000/index.html   # or your Vercel URL
+# → screenshots/01-home-hero-16x9.png
+# → screenshots/02-home-features-16x9.png
+```
+
+
 ---
 
 ## 👥 The Agent Trio
