@@ -1056,25 +1056,11 @@ function renderChecklist(checklist) {
   updateProgress();
 }
 
-function renderQuality(report, revisionLog) {
-  const all = [...report.issues, ...report.warnings];
-  if (all.length === 0) {
-    $("riskReport").innerHTML = `<div class="risk-item ok"><strong><span class="ico" aria-hidden="true">✅</span> All checks passed!</strong> Budget, schedule, checklist, capacity and requirements were all verified. This plan is ready to use.</div>`;
-  } else {
-    $("riskReport").innerHTML = all.map((r) => `
-      <div class="risk-item ${r.level === "error" ? "error" : "warning"}">
-        <strong><span class="ico" aria-hidden="true">${r.level === "error" ? "🚨" : "⚠️"}</span> ${esc(r.title)}</strong>
-        <div>${esc(r.detail)}</div>
-        ${r.fix ? `<span class="fix">${esc(r.fix)}</span>` : ""}
-      </div>`).join("") +
-      (report.passed
-        ? `<div class="risk-item ok"><strong>✅ After revision, all serious errors are resolved.</strong> Remaining items are warnings to keep in mind.</div>`
-        : `<div class="risk-item error"><strong>🚨 Some errors could not be auto-fixed.</strong> Please adjust your inputs and regenerate.</div>`);
-  }
-  /* Audit trail. The panel promises "every check below actually ran" — this is
-     the evidence for that sentence: one row per deterministic check the Devil's
-     Advocate performs, with what it verifies and whether it flagged anything.
-     It comes from AgentTrio.DevilsAdvocate.checkPlan(), not from this file. */
+/* Audit trail. The panel promises "every check below actually ran" — this is the
+   evidence for that sentence: one row per deterministic check from
+   AgentTrio.DevilsAdvocate.checkPlan(), with what it verifies and whether it
+   flagged anything. Separate function so renderQuality stays a renderer. */
+function renderChecksRan(report) {
   const ran = report.checks || [];
   const box = $("checksRan");
   if (box) {
@@ -1094,6 +1080,24 @@ function renderQuality(report, revisionLog) {
       box.innerHTML = "";
     }
   }
+}
+
+function renderQuality(report, revisionLog) {
+  const all = [...report.issues, ...report.warnings];
+  if (all.length === 0) {
+    $("riskReport").innerHTML = `<div class="risk-item ok"><strong><span class="ico" aria-hidden="true">✅</span> All checks passed!</strong> Budget, schedule, checklist, capacity and requirements were all verified. This plan is ready to use.</div>`;
+  } else {
+    $("riskReport").innerHTML = all.map((r) => `
+      <div class="risk-item ${r.level === "error" ? "error" : "warning"}">
+        <strong><span class="ico" aria-hidden="true">${r.level === "error" ? "🚨" : "⚠️"}</span> ${esc(r.title)}</strong>
+        <div>${esc(r.detail)}</div>
+        ${r.fix ? `<span class="fix">${esc(r.fix)}</span>` : ""}
+      </div>`).join("") +
+      (report.passed
+        ? `<div class="risk-item ok"><strong>✅ After revision, all serious errors are resolved.</strong> Remaining items are warnings to keep in mind.</div>`
+        : `<div class="risk-item error"><strong>🚨 Some errors could not be auto-fixed.</strong> Please adjust your inputs and regenerate.</div>`);
+  }
+  renderChecksRan(report);
 
   // Live AI second-opinion audit (advisory, clearly separated from real checks)
   const adv = $("advisoryBox");

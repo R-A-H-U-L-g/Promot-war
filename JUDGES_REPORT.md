@@ -244,6 +244,13 @@ exactly the ones the 42 `A11Y` assertions already prove by arithmetic, and the e
 rather than hidden. The rubric total is deliberately unchanged at 92/100: this strengthens the
 evidence behind points already awarded, it does not add a feature.
 
+Measured rather than asserted, when asked whether code quality had improved: the first answer was
+**no, it had got worse** — Round 3 grew `checkPlan` from 123 to 143 lines, the one function Rounds 1–2
+had left undecomposed. `OPTIMIZATION_REPORT.md` → *Round 3c* records the fix (catalog made executable,
+`fixPlan` turned into a dispatcher) and the proof of equivalence: 24 plan/mutation cases compared for
+identical findings, levels, order, revision logs and schedules — 0 differences. Longest function in
+shipped JS is now 60 (was 123), none over 80 (was 1). Rubric unchanged at 92/100.
+
 `Hackathon-ready: YES`, with one owner action unchanged from pass 4: redeploy Vercel (the live URL still
 serves a pre-#12 build) and click **Live AI Mode** once, so the last evidence gap — a handshake with the
 real endpoint, unreachable from this sandbox — is closed in a browser.

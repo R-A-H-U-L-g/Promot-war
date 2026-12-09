@@ -50,44 +50,42 @@ function textFor(prompt) {
   return JSON.stringify({});
 }
 
+/** Pull the prompt out of whichever request shape arrived, and answer it. */
+function handle(req, res, seen) {
+  let raw = "";
+  req.on("data", (chunk) => { raw += chunk; });
+  req.on("end", () => {
+    const isGemini = req.url.includes(":generateContent");
+    let text;
+    try {
+      const body = JSON.parse(raw);
+      text = textFor(isGemini ? body.contents[0].parts[0].text : body.messages[0].content);
+    } catch (e) {
+      seen.push({ url: req.url, bad: e.message });
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "stub could not parse the request body: " + e.message } }));
+      return;
+    }
+    seen.push({
+      url: req.url,
+      method: req.method,
+      referer: req.headers.referer || null,
+      apiKeyHeader: req.headers["x-goog-api-key"] || null,
+      queryKey: (req.url.match(/[?&]key=([^&]+)/) || [])[1] || null,
+      bytes: raw.length,
+    });
+    // Both transports answer with their own documented envelope, not a shared one.
+    const payload = isGemini
+      ? { candidates: [{ content: { parts: [{ text }] } }], usageMetadata: { totalTokenCount: 424 } }
+      : { choices: [{ message: { content: text } }], usage: { total_tokens: 424 } };
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(payload));
+  });
+}
+
 function startLiveStub() {
   const seen = [];
-  const server = http.createServer((req, res) => {
-    let raw = "";
-    req.on("data", (c) => { raw += c; });
-    req.on("end", () => {
-      const isGemini = req.url.includes(":generateContent");
-      let text = "OK";
-      try {
-        if (isGemini) {
-          const body = JSON.parse(raw);
-          text = textFor(body.contents[0].parts[0].text);
-        } else {
-          const body = JSON.parse(raw);
-          text = textFor(body.messages[0].content);
-        }
-      } catch (e) {
-        res.writeHead(400, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: { message: "stub could not parse the request body: " + e.message } }));
-        seen.push({ url: req.url, bad: e.message });
-        return;
-      }
-      seen.push({
-        url: req.url,
-        method: req.method,
-        referer: req.headers.referer || null,
-        apiKeyHeader: req.headers["x-goog-api-key"] || null,
-        queryKey: (req.url.match(/[?&]key=([^&]+)/) || [])[1] || null,
-        bytes: raw.length,
-      });
-      const payload = isGemini
-        ? { candidates: [{ content: { parts: [{ text }] } }], usageMetadata: { totalTokenCount: 424 } }
-        : { choices: [{ message: { content: text } }], usage: { total_tokens: 424 } };
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(payload));
-    });
-  });
-
+  const server = http.createServer((req, res) => handle(req, res, seen));
   return new Promise((resolve) => {
     server.listen(0, "127.0.0.1", () => {
       const base = "http://127.0.0.1:" + server.address().port;

@@ -494,7 +494,7 @@ longer the only missing piece of evidence.
 | "Every check ran" claim | prose | 14-row audit trail in the report, the DOM and the export |
 | Revision loop | 2 of 6 fixable findings left open | fixable findings closed; unfixable ones stay flagged |
 | ESLint / `tsc` | 0 / 0 | **0 / 0** (`tests/**`, `tools/**` globals declared, not widened) |
-| Ship weight (gzip, 5 files) | 50,174 B | **54,165 B (+7.96 %)** — `agents.js` +1,797 B for the catalog and the real fixer; still zero runtime dependencies |
+| Ship weight (gzip, 5 files) | 50,174 B | **54,866 B (+9.4 %)** — `agents.js` 8,114 → 10,614 B for the executable catalog and the five real repairs; `index.html` 7,515, `style.css` 7,462, `ai.js` 8,230, `app.js` 21,045. Still zero runtime dependencies and no build step |
 | New text colours | — | 7.48:1 / 8.30:1 / 8.18:1 / 15.24:1 / 10.19:1 / 8.43:1 — all above AA, computed |
 
 ## Honest residuals after Round 3
@@ -514,14 +514,58 @@ longer the only missing piece of evidence.
 * The `mock-live` fixtures pin the contract, not the model; if Pollinations changes its error
   wording or rate limits, the deterministic fallback (not the stub) is what protects users.
 
+## Round 3c — the regression Round 3 created, measured and removed
+
+Asked "is code quality better than before?", the honest first step was to measure it instead of
+asserting it. Comparing the Round 2 merged tree (`7bad31c`) with the working tree, per *named* function
+in the shipped modules (`js/agents.js`, `js/ai.js`, `js/app.js`):
+
+| Function | Round 2 | After Round 3a/b | Now |
+|---|---|---|---|
+| `DevilsAdvocate.checkPlan` | 123 lines | 143 | **26** |
+| `Workhorse.fixPlan` | 32 | 69 | **10** |
+| `renderQuality` | 58 | 82 | **60** |
+| longest named function in shipped JS | 123 | 143 | **60** |
+| functions > 80 lines | 1 | 2 | **0** |
+| named functions / average length | 101 / 15.0 | — | 111 / **13.7** |
+
+The middle column is the answer to the question: **Round 3a had made it worse.** Adding the audit trail
+and the two repair fixes grew three functions — and `checkPlan` had already been the codebase's worst
+one, left intact by Rounds 1–2 even though those rounds decomposed `runWorkflowSteps` (125→50) and
+`generatePlan` (85→25). Growing 123 → 143 broke the standard this repo set for itself.
+
+Fixed by removing the cause rather than the symptom:
+
+* **`CHECK_CATALOG` became executable.** Each of the 14 entries now owns its own
+  `run(ctx)` predicate, so `checkPlan` is a 26-line loop that runs the catalog and records the outcome.
+  The audit trail is therefore *by construction* — a finding cannot exist without a catalog row, which
+  is what `CHK2` asserted by string matching before. Shared inputs moved to `checkContext()`, and the
+  overlap marker to `markOverlaps()`.
+* **`fixPlan` became a dispatcher** over five single-purpose repairs (`rebalanceBudget`,
+  `rescaleBudget`, `restoreMustDoTasks`, `resequenceSchedule`, `addMissingRequirements`), and the
+  must-do list is now one `MUST_DO_TASKS` constant shared by the checker and the fixer, so a repair
+  cannot drift from the finding it answers.
+* **`renderQuality` shed its audit-trail markup** into `renderChecksRan(report)`.
+* The two dev tools were held to the same bar: `tools/demo.js` split into
+  `runGeneration`/`printRun`/`printPlan`/`printReport`/`finish` (longest 46 lines, was 130), and the
+  stub's request handler separated from its server wiring (34 + 31, was 69).
+
+**Proof it changed nothing:** a differential harness loaded the Round 3a `agents.js` and the refactored
+one side by side in separate VM contexts and compared, over 6 events × 4 mutations = 24 cases, the
+*exact* `issues` and `warnings` (ids, levels, titles, details, fixes, **order**), `passed`, the checks
+count, the revision logs, the re-sequenced schedules and the revised checklists: **0 differences**.
+Repo-wide, functions >50 lines stayed at 2, average named-function length improved 15.0 → 13.7,
+comment lines 199 → 333 (+67 %) against +22 % code lines, `dup` 0, `TODO` 0, ESLint 0, `tsc` 0,
+173/173 assertions, axe 0 violations × 3 states, and `tools/measure-dom.js` still reports 78 → 2.
+
 ## Revised final evaluation (same six axes)
 
 | Axis | Round 2 | Round 3 | Why it is still not 100 |
 |---|---|---|---|
-| Code quality | 96 | **97** | A class of bug that reading could not see is gone, and the harness now rejects that class by construction. `app.js` still holds 172 implicit-any sites. |
+| Code quality | 96 | **98** | A bug class that reading could not see is gone, the harness now rejects that class by construction, and the codebase's worst function (`checkPlan`, 123 lines) is now 26 — longest in shipped JS 123 → 60, none over 80. `app.js` still holds 172 implicit-any sites, which is what keeps this off 100. |
 | Security | 94 | **95** | `LIV10` proves over real HTTP that the BYOK key never enters a URL; `Referer` is now the app's own origin instead of a project slug. Header observation on the live host is still outstanding. |
 | Efficiency | 94 | **94** | Nothing here bought a measured win: +7.96 % gzip for an audit trail and a working fixer is a deliberate trade, and the pipeline still runs in ~3 s with zero dependencies. Lighthouse remains unavailable. |
 | Testing | 97 | **98** | 173 assertions, 10 of them exercising the real network stack; the suite found a showstopper instead of only confirming green. No browser-level checks yet. |
 | Accessibility | 96 | **98** | The new audit trail is word-marked and measured at 7.5–15.2:1, and axe-core 4.14.1 reports **0 violations** across three page states with CI enforcing it. Screen-reader confirmation and layout-dependent rules remain open. |
 | Problem-statement alignment | 100 | **100** | The score is unchanged; the *evidence* is not. Round 2's 100 was too generous — three agents were wired but only two could ever run. The requirement is now demonstrably met, which is worth more than the number moving. |
-| **Average** | 96.2 | **97.2** | Full points on any real evaluation now depends on things this sandbox cannot do (a real browser for Lighthouse/visual checks, a live endpoint handshake, a redeploy), not on code that is unmeasured. |
+| **Average** | 96.2 | **97.4** | Full points on any real evaluation now depends on things this sandbox cannot do (a real browser for Lighthouse/visual checks, a live endpoint handshake, a redeploy), not on code that is unmeasured. |
