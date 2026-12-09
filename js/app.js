@@ -1,19 +1,40 @@
 /* ============================================================
-   THE AGENT TRIO — App UI Logic
-   Connects the form to the agents and shows the workflow
-   step-by-step so users can SEE the agents collaborating.
+   PLANORA — App UI Logic
+   View switching (Home / Planner / Dashboard), form validation,
+   animated agent workflow, dashboard rendering, editing,
+   regenerate, export. Demo Mode — no live AI API.
    ============================================================ */
 
 const $ = (id) => document.getElementById(id);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const DONUT_COLORS = ["#6955E8", "#20A779", "#F2A64A", "#2E7CD6", "#E05252", "#8B7CF0", "#6B7280"];
 
-// Set min date = today (can't pick past dates easily)
+let currentPlan = null;
+let currentReport = null;
+
+/* ---------- View switching ---------- */
+function showView(name) {
+  $("homeView").hidden = name !== "home";
+  $("plannerView").hidden = name !== "planner";
+  $("dashboardView").hidden = name !== "dashboard";
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+document.querySelectorAll("[data-nav]").forEach((el) => {
+  el.addEventListener("click", (e) => {
+    e.preventDefault();
+    const target = el.dataset.nav;
+    if (target === "home") showView("home");
+    else if (target === "create") showView("planner");
+    else if (target === "how") { showView("home"); setTimeout(() => $("howSection").scrollIntoView({ behavior: "smooth" }), 50); }
+    else if (target === "features") { showView("home"); setTimeout(() => $("featuresSection").scrollIntoView({ behavior: "smooth" }), 50); }
+  });
+});
+
+/* ---------- Date defaults ---------- */
 (function initDate() {
   const input = $("eventDate");
   const today = new Date();
-  const iso = today.toISOString().split("T")[0];
-  input.min = iso;
-  // Default: 14 days from today
+  input.min = today.toISOString().split("T")[0];
   const future = new Date(today); future.setDate(future.getDate() + 14);
   input.value = future.toISOString().split("T")[0];
 })();
@@ -23,16 +44,18 @@ function setStatus(agent, state, message) {
   const statusEl = $("status-" + agent);
   const msgEl = $("msg-" + agent);
   const cardEl = $("card-" + agent);
-
-  statusEl.textContent = state === "working" ? "Working…" : state === "done" ? "Done ✓" : state === "issue" ? "Issue!" : "Waiting";
-  statusEl.className = "status " + (state === "working" ? "working" : state === "done" ? "done" : state === "issue" ? "issue" : "");
-  cardEl.classList.toggle("active", state === "working");
-  cardEl.classList.toggle("done", state === "done");
+  const labels = { waiting: "Waiting", working: "Working", reviewing: "Reviewing", approved: "Approved ✓", issue: "Issue!" };
+  statusEl.textContent = labels[state] || state;
+  statusEl.className = "status " + state;
+  cardEl.classList.toggle("active", state === "working" || state === "reviewing");
+  cardEl.classList.toggle("done", state === "approved");
   if (message) msgEl.textContent = message;
 }
 
 function log(agent, html) {
   const box = $("agentLog");
+  const empty = box.querySelector(".log-empty");
+  if (empty) empty.remove();
   const div = document.createElement("div");
   div.className = "log-entry " + agent;
   const names = { mastermind: "🧠 Mastermind", workhorse: "🛠️ Workhorse", devil: "😈 Devil's Advocate", system: "⚙️ System" };
@@ -45,71 +68,248 @@ function showToast(text) {
   const t = $("toast");
   t.textContent = text;
   t.hidden = false;
-  setTimeout(() => (t.hidden = true), 2500);
+  setTimeout(() => (t.hidden = true), 2600);
 }
 
-/* ---------- Render final plan ---------- */
-function renderPlan(plan, report) {
+/* ---------- Form validation ---------- */
+function readForm() {
+  const data = {
+    eventName: $("eventName").value.trim(),
+    eventType: $("eventType").value,
+    date: $("eventDate").value,
+    location: $("eventLocation").value.trim(),
+    budget: parseInt($("budget").value, 10),
+    guests: parseInt($("guests").value, 10),
+    requirements: $("requirements").value.trim(),
+  };
+  const errors = [];
+  if (!data.eventName) errors.push("Please enter an event name.");
+  if (!data.date) errors.push("Please pick an event date.");
+  if (!data.location) errors.push("Please enter the event location.");
+  if (!data.budget || data.budget < 1000) errors.push("Budget must be at least ₹1,000.");
+  if (!data.guests || data.guests < 10 || data.guests > 10000) errors.push("Guests must be between 10 and 10,000.");
+  return { data, errors };
+}
+
+/* ---------- Main workflow ---------- */
+$("eventForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const { data, errors } = readForm();
+  const errBox = $("formError");
+  if (errors.length) {
+    errBox.textContent = "⚠️ " + errors.join(" ");
+    errBox.hidden = false;
+    return;
+  }
+  errBox.hidden = true;
+  await runWorkflow(data);
+});
+
+async function runWorkflow(eventData) {
+  const btn = $("generateBtn");
+  btn.disabled = true;
+  btn.textContent = "⏳ Agents are working…";
+  $("skeletonBox").hidden = false;
+  $("agentLog").innerHTML = "";
+  $("stepsBox").hidden = true;
+  ["mastermind", "workhorse", "devil"].forEach((a) => setStatus(a, "waiting", "Ready when you are."));
+
+  const { plan, report, rounds, revisionLog } = AgentTrio.runAgentWorkflow(eventData);
+  currentPlan = plan; currentReport = report;
+
+  // Mastermind
+  setStatus("mastermind", "working", "Understanding requirements & setting priorities…");
+  log("mastermind", `Received: <b>${eventData.eventName}</b> — ${AgentTrio.eventLabel(eventData.eventType)} at ${eventData.location}, ${eventData.guests} guests, budget ${AgentTrio.formatINR(eventData.budget)}.`);
+  await wait(700);
+  log("mastermind", `I broke this into <b>${plan.steps.length} steps</b> and assigned them. See below 👇`);
+  $("stepsList").innerHTML = plan.steps.map((s) => `<li><b>${s.title}</b> — ${s.reason} <span class="assignee">→ ${s.assignee}</span></li>`).join("");
+  $("stepsBox").hidden = false;
+  setStatus("mastermind", "approved", "Plan ready. Over to you, Workhorse!");
+  await wait(700);
+
+  // Workhorse
+  setStatus("workhorse", "working", "Building schedule, budget & checklist…");
+  log("workhorse", `Creating schedule with <b>${plan.schedule.length} activities</b>…`);
+  await wait(600);
+  log("workhorse", `Splitting ${AgentTrio.formatINR(eventData.budget)} into <b>${plan.budget.categories.length} categories</b>…`);
+  await wait(600);
+  const totalTasks = plan.checklist.reduce((s, g) => s + g.items.length, 0);
+  log("workhorse", `Checklist ready with <b>${totalTasks} tasks</b>. Handing over to Devil's Advocate.`);
+  setStatus("workhorse", "approved", "Draft plan complete. Please check it!");
+  await wait(700);
+
+  // Devil's Advocate
+  setStatus("devil", "reviewing", "Reviewing for mistakes & risks…");
+  const findings = [...report.issues, ...report.warnings];
+  if (findings.length === 0) {
+    log("devil", `I checked budget, overlaps, missing tasks, capacity & timelines — <b>no mistakes found!</b> ✅`);
+  } else {
+    findings.forEach((f) => log("devil", `${f.level === "error" ? "🚨" : "⚠️"} <b>${f.title}</b> — ${f.detail}`));
+  }
+  await wait(900);
+
+  // Revision loop
+  if (rounds > 0) {
+    setStatus("devil", "issue", "Found issues! Sending back for revision…");
+    setStatus("workhorse", "working", "Revising the plan…");
+    log("system", `Devil's Advocate sent work back. Workhorse is revising (${rounds} round${rounds > 1 ? "s" : ""})…`);
+    await wait(900);
+    log("workhorse", `Revised! ${revisionLog.join(" • ")}`);
+    setStatus("workhorse", "approved", "Revised. Ready for re-check!");
+    setStatus("devil", "reviewing", "Re-checking the revised plan…");
+    await wait(700);
+    log("devil", report.passed ? `Re-check complete — <b>all serious errors resolved!</b> ✅` : `Some issues remain. See Quality Check tab.`);
+  }
+
+  setStatus("devil", "approved", report.passed ? "Plan approved! 🎉" : "Check complete — see report.");
+  log("system", `🎉 Final plan ready! Opening your dashboard…`);
+  $("skeletonBox").hidden = true;
+
+  renderDashboard(plan, report, revisionLog);
+  showView("dashboard");
+  showToast("✅ Your checked plan is ready!");
+
+  btn.disabled = false;
+  btn.textContent = "✦ Generate My Event Plan";
+}
+
+/* ---------- Dashboard rendering ---------- */
+function renderDashboard(plan, report, revisionLog) {
   const { eventData, schedule, budget, checklist } = plan;
+  const dateStr = new Date(eventData.date + "T00:00:00").toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const totalTasks = checklist.reduce((s, g) => s + g.items.length, 0);
 
-  // Summary line
-  const dateStr = new Date(eventData.date + "T00:00:00").toLocaleDateString("en-IN", {
-    weekday: "long", day: "numeric", month: "long", year: "numeric",
-  });
-  $("planSummary").textContent =
-    `${AgentTrio.eventLabel(eventData.eventType)} • ${dateStr} • ${eventData.guests} guests • Budget ${AgentTrio.formatINR(eventData.budget)}`;
+  // Overview
+  $("overviewGrid").innerHTML = [
+    ["Event", `${eventData.eventName} (${AgentTrio.eventLabel(eventData.eventType)})`],
+    ["Date & Location", `${dateStr} • ${eventData.location}`],
+    ["Guests", `${eventData.guests} guests`],
+    ["Total Budget", AgentTrio.formatINR(eventData.budget)],
+    ["Plan Items", `${schedule.length} activities • ${budget.categories.length} budget categories • ${totalTasks} tasks`],
+    ["Completion", report.passed ? "✅ Verified (checks actually ran)" : "⚠️ Needs attention — see Quality Check"],
+  ].map(([k, v]) => `<div class="overview-item"><small>${k}</small><strong>${v}</strong></div>`).join("");
 
-  // Schedule timeline
-  $("scheduleList").innerHTML = schedule
-    .map((s) => `
-      <div class="timeline-item">
-        <div class="timeline-dot">${s.order}</div>
-        <div class="timeline-body">
-          <span class="time">${s.time}</span>
-          <strong>${s.title}</strong>
-          <p>${s.desc}</p>
+  const banner = $("approvalBanner");
+  if (report.passed && report.warnings.length === 0) {
+    banner.className = "approval-banner ok";
+    banner.textContent = "✅ Final Status: APPROVED — All quality checks passed. This plan is ready to use.";
+  } else if (report.passed) {
+    banner.className = "approval-banner warn";
+    banner.textContent = `✅ Final Status: APPROVED with ${report.warnings.length} warning(s) — all serious errors resolved. Review warnings in Quality Check.`;
+  } else {
+    banner.className = "approval-banner err";
+    banner.textContent = `🚨 Final Status: NOT APPROVED — ${report.issues.length} serious issue(s) remain. Adjust inputs and regenerate.`;
+  }
+
+  renderSchedule(schedule);
+  renderBudget(budget);
+  renderChecklist(checklist);
+  renderQuality(report, revisionLog || []);
+}
+
+function renderSchedule(schedule) {
+  const overlaps = schedule.filter((s) => s.overlap);
+  $("overlapAlert").innerHTML = overlaps.length
+    ? `<div class="alert-box error">🚨 <strong>${overlaps.length} overlapping activit${overlaps.length > 1 ? "ies" : "y"}</strong> detected — fix the schedule before the event.</div>`
+    : "";
+  $("scheduleList").innerHTML = schedule.map((s) => `
+    <div class="timeline-item ${s.overlap ? "overlap" : ""}">
+      <div class="timeline-dot">${s.order}</div>
+      <div class="timeline-body">
+        <div class="timeline-meta">
+          <span class="timeline-time">${s.startTime} – ${s.endTime}</span>
+          <span class="timeline-status ${s.overlap ? "conflict" : ""}">${s.overlap ? "⚠️ Overlap" : s.status}</span>
         </div>
-      </div>`)
-    .join("");
+        <strong contenteditable="true" spellcheck="false" title="Click to edit">${s.title}</strong>
+        <p>${s.desc}</p>
+        <div class="timeline-assignee">👥 Assigned: ${s.assigned}</div>
+      </div>
+    </div>`).join("");
+}
 
-  // Budget table + bar
-  const colors = ["#6c5ce7", "#00b894", "#fdcb6e", "#e17055", "#0984e3", "#d63031"];
-  $("budgetTable").innerHTML = budget.categories
-    .map((c) => `
-      <div class="budget-row">
-        <span>${c.name}<span class="pct">${c.percent}%</span></span>
-        <span class="amt">${AgentTrio.formatINR(c.amount)}</span>
-      </div>`)
-    .join("");
-  $("budgetTotal").innerHTML = `<span>Total</span><span>${AgentTrio.formatINR(budget.total)}</span>`;
-  $("budgetBar").innerHTML = budget.categories
-    .map((c, i) => `<div style="width:${c.percent}%;background:${colors[i % colors.length]}" title="${c.name} ${c.percent}%"></div>`)
-    .join("");
-  const perGuest = Math.round(eventData.budget / eventData.guests);
-  $("budgetNote").textContent = `≈ ${AgentTrio.formatINR(perGuest)} per guest. Devil's Advocate verified the total adds up correctly.`;
+function renderBudget(budget) {
+  const sum = budget.categories.reduce((s, c) => s + c.amount, 0);
+  const remaining = budget.total - sum;
+  const exceeds = sum > budget.total;
 
-  // Checklist with checkboxes
-  let totalItems = 0;
-  $("checklistGroups").innerHTML = checklist
-    .map((group) => {
-      totalItems += group.items.length;
-      return `
-        <div class="check-group">
-          <h4>${group.name}</h4>
-          ${group.items
-            .map((item, idx) => `
-              <label class="check-item">
-                <input type="checkbox" data-group="${group.name}" data-idx="${idx}" />
-                <span>${item.task}</span>
-                <span class="priority ${item.priority}">${item.priority}</span>
-              </label>`)
-            .join("")}
-        </div>`;
-    })
-    .join("");
-  $("checklistCount").textContent = `(${totalItems} tasks)`;
+  $("budgetAlert").innerHTML = exceeds
+    ? `<div class="alert-box error">🚨 <strong>Budget exceeded!</strong> Estimated ${AgentTrio.formatINR(sum)} exceeds your ${AgentTrio.formatINR(budget.total)} by ${AgentTrio.formatINR(sum - budget.total)}. Edit amounts below to fit.</div>`
+    : remaining > 0
+    ? `<div class="alert-box warning">ℹ️ You have <strong>${AgentTrio.formatINR(remaining)}</strong> unallocated. Edit any amount below to use it.</div>`
+    : "";
 
-  // Progress bar logic
+  $("budgetTable").innerHTML = budget.categories.map((c, i) => `
+    <div class="budget-row">
+      <span class="cat-name"><span class="dot" style="background:${DONUT_COLORS[i % DONUT_COLORS.length]}"></span>${c.name}</span>
+      <input type="number" min="0" step="100" value="${c.amount}" data-cat="${i}" aria-label="${c.name} amount" />
+      <span class="pct">${c.percent}%</span>
+      <div class="budget-progress"><div style="width:${c.percent}%;background:${DONUT_COLORS[i % DONUT_COLORS.length]}"></div></div>
+    </div>`).join("");
+
+  $("budgetSummary").innerHTML = `
+    <div class="row"><span>Allocated (estimated)</span><strong>${AgentTrio.formatINR(sum)}</strong></div>
+    <div class="row"><span>Your budget</span><strong>${AgentTrio.formatINR(budget.total)}</strong></div>
+    <div class="row"><span>Remaining balance</span><strong style="color:${remaining < 0 ? "var(--danger)" : "var(--success)"}">${AgentTrio.formatINR(remaining)}</strong></div>
+    <div class="row total"><span>Total estimated</span><span>${AgentTrio.formatINR(sum)}</span></div>`;
+
+  drawDonut(budget.categories, sum);
+  $("donutTotal").textContent = AgentTrio.formatINR(sum);
+
+  // Editable amounts → re-validate live
+  document.querySelectorAll("#budgetTable input").forEach((input) => {
+    input.addEventListener("change", () => {
+      const idx = parseInt(input.dataset.cat, 10);
+      const newAmount = Math.max(0, parseInt(input.value, 10) || 0);
+      currentPlan.budget.categories[idx].amount = newAmount;
+      const newSum = currentPlan.budget.categories.reduce((s, c) => s + c.amount, 0);
+      currentPlan.budget.categories[idx].percent = Math.round((newAmount / newSum) * 100);
+      const fresh = AgentTrio.DevilsAdvocate.checkPlan(currentPlan, currentPlan.eventData);
+      currentReport = fresh;
+      renderBudget(currentPlan.budget);
+      renderQuality(fresh, []);
+      showToast("💰 Budget updated — quality checks re-ran.");
+    });
+  });
+}
+
+function drawDonut(categories, total) {
+  const svg = $("donutChart");
+  const cx = 100, cy = 100, r = 78, stroke = 26;
+  const C = 2 * Math.PI * r;
+  let offset = 0;
+  let html = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#F1F2F7" stroke-width="${stroke}"/>`;
+  categories.forEach((c, i) => {
+    const frac = total ? c.amount / total : 0;
+    const dash = frac * C;
+    html += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${DONUT_COLORS[i % DONUT_COLORS.length]}"
+      stroke-width="${stroke}" stroke-dasharray="${dash} ${C - dash}" stroke-dashoffset="${-offset}"
+      transform="rotate(-90 ${cx} ${cy})"><title>${c.name}: ${AgentTrio.formatINR(c.amount)}</title></circle>`;
+    offset += dash;
+  });
+  svg.innerHTML = html;
+}
+
+function renderChecklist(checklist) {
+  const eventDate = new Date(currentPlan.eventData.date + "T00:00:00");
+  $("checklistGroups").innerHTML = checklist.map((group) => `
+    <div class="check-group">
+      <h4>${group.name}</h4>
+      ${group.items.map((item, idx) => {
+        const deadline = new Date(eventDate); deadline.setDate(deadline.getDate() - item.deadlineDays);
+        const dStr = deadline.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+        return `
+        <label class="check-item">
+          <input type="checkbox" data-group="${group.name}" data-idx="${idx}" ${item.done ? "checked" : ""} />
+          <span class="task-name">${item.task}</span>
+          <span class="check-meta">
+            <span class="priority ${item.priority}">${item.priority}</span>
+            <span class="check-tag">📅 ${dStr}</span>
+            <span class="check-tag">👥 ${item.assigned}</span>
+          </span>
+        </label>`;
+      }).join("")}
+    </div>`).join("");
+
   const boxes = document.querySelectorAll("#checklistGroups input[type=checkbox]");
   function updateProgress() {
     const checked = document.querySelectorAll("#checklistGroups input:checked").length;
@@ -120,191 +320,92 @@ function renderPlan(plan, report) {
   }
   boxes.forEach((b) => b.addEventListener("change", updateProgress));
   updateProgress();
-
-  // Risk report
-  const all = [...report.issues, ...report.warnings];
-  if (all.length === 0) {
-    $("riskReport").innerHTML = `
-      <div class="risk-item ok">
-        <strong>✅ All checks passed!</strong>
-        No mistakes, no overspending risks found. This plan is ready to use.
-      </div>`;
-  } else {
-    $("riskReport").innerHTML = all
-      .map((r) => `
-        <div class="risk-item ${r.level === "error" ? "error" : "warning"}">
-          <strong>${r.level === "error" ? "🚨" : "⚠️"} ${r.title}</strong>
-          <div>${r.detail}</div>
-          ${r.fix ? `<span class="fix">${r.fix}</span>` : ""}
-        </div>`)
-      .join("") +
-      (report.passed
-        ? `<div class="risk-item ok"><strong>✅ After fixes, all serious errors are resolved.</strong> Remaining items are warnings to keep in mind.</div>`
-        : `<div class="risk-item error"><strong>🚨 Some errors could not be auto-fixed.</strong> Please adjust your inputs (date / budget / guests) and try again.</div>`);
-  }
 }
 
-/* ---------- Main workflow (animated) ---------- */
-$("eventForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-
-  const eventData = {
-    eventType: $("eventType").value,
-    date: $("eventDate").value,
-    budget: parseInt($("budget").value, 10),
-    guests: parseInt($("guests").value, 10),
-  };
-
-  // Basic validation
-  if (!eventData.date || !eventData.budget || !eventData.guests) {
-    showToast("Please fill all fields.");
-    return;
-  }
-
-  const btn = $("generateBtn");
-  btn.disabled = true;
-  btn.textContent = "⏳ Agents are working…";
-
-  // Reset UI
-  $("agentSection").hidden = false;
-  $("planSection").hidden = true;
-  $("stepsBox").hidden = true;
-  $("agentLog").innerHTML = "";
-  ["mastermind", "workhorse", "devil"].forEach((a) => setStatus(a, "waiting", ""));
-  $("agentSection").scrollIntoView({ behavior: "smooth", block: "start" });
-
-  // Run the real agent logic (instant) — animation is just for visibility
-  const { plan, report, rounds } = AgentTrio.runAgentWorkflow(eventData);
-
-  // --- Step 1: Mastermind ---
-  setStatus("mastermind", "working", "Breaking your event into steps…");
-  log("mastermind", `Received: <b>${AgentTrio.eventLabel(eventData.eventType)}</b> on ${eventData.date}, budget ${AgentTrio.formatINR(eventData.budget)}, ${eventData.guests} guests.`);
-  await wait(700);
-  log("mastermind", `I broke this into <b>${plan.steps.length} steps</b> and assigned them. Watch below 👇`);
-  $("stepsList").innerHTML = plan.steps
-    .map((s) => `<li><b>${s.title}</b> — ${s.reason} <span class="assignee">→ ${s.assignee}</span></li>`)
-    .join("");
-  $("stepsBox").hidden = false;
-  setStatus("mastermind", "done", "Plan ready. Over to you, Workhorse!");
-  await wait(800);
-
-  // --- Step 2: Workhorse ---
-  setStatus("workhorse", "working", "Building schedule, budget & checklist…");
-  log("workhorse", `Creating schedule with <b>${plan.schedule.length} time slots</b>…`);
-  await wait(600);
-  log("workhorse", `Splitting ${AgentTrio.formatINR(eventData.budget)} into <b>${plan.budget.categories.length} categories</b>…`);
-  await wait(600);
-  const totalTasks = plan.checklist.reduce((s, g) => s + g.items.length, 0);
-  log("workhorse", `Checklist ready with <b>${totalTasks} tasks</b>. Handing over to Devil's Advocate for checking.`);
-  setStatus("workhorse", "done", "Draft plan complete. Please check it!");
-  await wait(800);
-
-  // --- Step 3: Devil's Advocate ---
-  setStatus("devil", "working", "Checking for mistakes & risks…");
-  const allFindings = [...report.issues, ...report.warnings];
-  if (allFindings.length === 0) {
-    log("devil", `I checked everything — <b>no mistakes found!</b> ✅ This plan is solid.`);
+function renderQuality(report, revisionLog) {
+  const all = [...report.issues, ...report.warnings];
+  if (all.length === 0) {
+    $("riskReport").innerHTML = `<div class="risk-item ok"><strong>✅ All checks passed!</strong> Budget, schedule, checklist, capacity and requirements were all verified. This plan is ready to use.</div>`;
   } else {
-    allFindings.forEach((f) => {
-      log("devil", `${f.level === "error" ? "🚨" : "⚠️"} <b>${f.title}</b> — ${f.detail}`);
+    $("riskReport").innerHTML = all.map((r) => `
+      <div class="risk-item ${r.level === "error" ? "error" : "warning"}">
+        <strong>${r.level === "error" ? "🚨" : "⚠️"} ${r.title}</strong>
+        <div>${r.detail}</div>
+        ${r.fix ? `<span class="fix">${r.fix}</span>` : ""}
+      </div>`).join("") +
+      (report.passed
+        ? `<div class="risk-item ok"><strong>✅ After revision, all serious errors are resolved.</strong> Remaining items are warnings to keep in mind.</div>`
+        : `<div class="risk-item error"><strong>🚨 Some errors could not be auto-fixed.</strong> Please adjust your inputs and regenerate.</div>`);
+  }
+  $("revisionLog").innerHTML = revisionLog.length
+    ? `<h4>🔄 Revision History</h4><ul>${revisionLog.map((r) => `<li>${r}</li>`).join("")}</ul>`
+    : `<h4>🔄 Revision History</h4><p style="color:var(--secondary)">No revisions needed — the first draft passed all checks.</p>`;
+}
+
+/* ---------- Tabs ---------- */
+document.querySelectorAll(".tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
+    tab.classList.add("active");
+    ["schedule", "budget", "checklist", "quality"].forEach((name) => {
+      $("panel-" + name).hidden = name !== tab.dataset.tab;
     });
-  }
-  await wait(900);
-
-  // --- Step 4: Fix loop (if needed) ---
-  if (rounds > 0) {
-    setStatus("devil", "issue", "Found issues! Sending back to fix…");
-    setStatus("workhorse", "working", "Fixing the issues…");
-    log("system", `Devil's Advocate sent work back. Workhorse is fixing (${rounds} round${rounds > 1 ? "s" : ""})…`);
-    await wait(900);
-    log("workhorse", `Fixed! Rebalanced budget, added missing items, verified totals. ✅`);
-    setStatus("workhorse", "done", "All fixed. Ready for final check!");
-    setStatus("devil", "working", "Re-checking the fixed plan…");
-    await wait(700);
-    log("devil", report.passed ? `Re-check complete — <b>all serious errors resolved!</b> ✅` : `Some issues remain. Please review the risk report.`);
-  }
-
-  setStatus("devil", "done", report.passed ? "Plan passed all checks! 🎉" : "Check complete — see report below.");
-  log("system", `🎉 Final plan is ready! Scroll down to see your schedule, budget & checklist.`);
-
-  // --- Show final plan ---
-  renderPlan(plan, report);
-  $("planSection").hidden = false;
-  $("planSection").scrollIntoView({ behavior: "smooth", block: "start" });
-
-  btn.disabled = false;
-  btn.textContent = "🚀 Generate My Event Plan";
-  showToast("✅ Your checked plan is ready!");
+  });
 });
 
-/* ---------- Action buttons ---------- */
+/* ---------- Dashboard actions ---------- */
+$("regenerateBtn").addEventListener("click", () => {
+  if (!currentPlan) return;
+  const { plan, report, revisionLog } = AgentTrio.runAgentWorkflow(currentPlan.eventData);
+  currentPlan = plan; currentReport = report;
+  renderDashboard(plan, report, revisionLog);
+  showToast("↺ Plan regenerated!");
+});
+
 $("printBtn").addEventListener("click", () => window.print());
 
 $("downloadBtn").addEventListener("click", () => {
-  const text = buildPlainTextPlan();
-  const blob = new Blob([text], { type: "text/plain" });
+  const blob = new Blob([buildPlainTextPlan()], { type: "text/plain" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "event-plan.txt";
+  a.download = "planora-event-plan.txt";
   a.click();
   URL.revokeObjectURL(a.href);
   showToast("⬇️ Plan downloaded!");
 });
 
 $("copyBtn").addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText(buildPlainTextPlan());
-    showToast("📋 Plan copied to clipboard!");
-  } catch {
-    showToast("Copy failed — try Download instead.");
-  }
-});
-
-$("newPlanBtn").addEventListener("click", () => {
-  $("planSection").hidden = true;
-  $("agentSection").hidden = true;
-  $("inputSection").scrollIntoView({ behavior: "smooth" });
+  try { await navigator.clipboard.writeText(buildPlainTextPlan()); showToast("📋 Plan copied!"); }
+  catch { showToast("Copy failed — try Download instead."); }
 });
 
 function buildPlainTextPlan() {
-  const summary = $("planSummary").textContent;
-  const schedule = [...document.querySelectorAll("#scheduleList .timeline-item")]
-    .map((el) => `  ${el.querySelector(".time").textContent} — ${el.querySelector("strong").textContent}: ${el.querySelector("p").textContent}`)
-    .join("\n");
-  const budget = [...document.querySelectorAll("#budgetTable .budget-row")]
-    .map((el) => `  ${el.textContent.trim()}`)
-    .join("\n");
-  const checklist = [...document.querySelectorAll("#checklistGroups .check-group")]
-    .map((g) => {
-      const title = g.querySelector("h4").textContent;
-      const items = [...g.querySelectorAll(".check-item span")]
-        .filter((s) => !s.classList.contains("priority"))
-        .map((s) => `    [ ] ${s.textContent}`)
-        .join("\n");
-      return `  ${title}\n${items}`;
-    })
-    .join("\n");
-  const risks = [...document.querySelectorAll("#riskReport .risk-item")]
-    .map((el) => `  ${el.textContent.trim()}`)
-    .join("\n");
+  if (!currentPlan) return "No plan generated yet.";
+  const { eventData, schedule, budget, checklist } = currentPlan;
+  const dateStr = new Date(eventData.date + "T00:00:00").toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const sum = budget.categories.reduce((s, c) => s + c.amount, 0);
+  const sched = schedule.map((s) => `  ${s.startTime}–${s.endTime} | ${s.title} | ${s.desc} | ${s.assigned}`).join("\n");
+  const bud = budget.categories.map((c) => `  ${c.name}: ${AgentTrio.formatINR(c.amount)} (${c.percent}%)`).join("\n");
+  const checks = checklist.map((g) => `  ${g.name}\n` + g.items.map((i) => `    [${i.done ? "x" : " "}] ${i.task} (${i.priority}, ${i.assigned})`).join("\n")).join("\n");
+  const risks = [...currentReport.issues, ...currentReport.warnings].map((r) => `  ${r.level === "error" ? "🚨" : "⚠️"} ${r.title} — ${r.detail}`).join("\n") || "  ✅ All checks passed.";
+  return `PLANORA — THE AGENT TRIO (Demo Mode)
+${"=".repeat(44)}
+${eventData.eventName} (${AgentTrio.eventLabel(eventData.eventType)})
+${dateStr} • ${eventData.location} • ${eventData.guests} guests
+Budget: ${AgentTrio.formatINR(eventData.budget)}${eventData.requirements ? `\nRequirements: ${eventData.requirements}` : ""}
 
-  return `THE AGENT TRIO — AI EVENT PLANNER
-${"=".repeat(40)}
-${summary}
+🕒 SMART SCHEDULE
+${sched}
 
-🕒 SCHEDULE
-${schedule}
+💰 SMART BUDGET (total estimated: ${AgentTrio.formatINR(sum)})
+${bud}
 
-💰 BUDGET
-${budget}
-  ${$("budgetTotal").textContent.trim()}
+✅ SMART CHECKLIST
+${checks}
 
-✅ CHECKLIST
-${checklist}
-
-😈 RISK REPORT (Devil's Advocate)
+😈 QUALITY CHECK (Devil's Advocate)
 ${risks}
 
 ---
-Generated by The Agent Trio (Mastermind + Workhorse + Devil's Advocate)`;
+Generated by Planora — The Agent Trio (Demo Mode, sample-generated locally)`;
 }

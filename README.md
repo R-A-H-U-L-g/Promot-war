@@ -1,6 +1,6 @@
-# 🤖 The Agent Trio — AI Event Planner
+# 🤖 Planora — The Agent Trio | AI Event Planner
 
-A simple web app where **three AI agents work as a team** to create a practical, checked and ready-to-use event plan.
+A premium SaaS-style web app where **three AI agents work as a team** to create a practical, checked and ready-to-use event plan.
 
 > **Problem:** Organising an event by hand takes time, and problems like overspending, clashing timings or forgotten items show up too late. A single AI can draft a plan quickly, but it may not catch its own mistakes.
 
@@ -8,39 +8,32 @@ A simple web app where **three AI agents work as a team** to create a practical,
 
 ---
 
-## 👥 The 3 Agents
+## 👥 The Agent Trio
 
 | Agent | Role | What it does |
 |-------|------|--------------|
-| 🧠 **Mastermind** | The Planner | Breaks the task into steps and assigns them |
-| 🛠️ **Workhorse** | The Builder | Completes each step — schedule, budget split, checklist |
-| 😈 **Devil's Advocate** | The Checker | Finds mistakes & risks, sends work back to be fixed |
+| 🧠 **Mastermind** | Strategic Planner | Understands requirements, breaks event into tasks, sets priorities, assigns steps |
+| 🛠️ **Workhorse** | Execution Specialist | Generates schedule, budget breakdown, checklist, resource estimates |
+| 😈 **Devil's Advocate** | Quality & Risk Checker | Finds conflicts, budget errors, missing tasks, capacity & timeline risks; sends work back for revision |
 
-**How they work together:**
-1. **Mastermind** breaks the event into 4 steps: Schedule → Budget → Checklist → Review
-2. **Workhorse** completes each step using event-type templates
-3. **Devil's Advocate** checks for overspending, wrong dates, missing items, unbalanced budget, etc.
-4. If issues are found, work goes **back to Workhorse to fix** — then it's checked again (max 2 rounds)
-5. Final plan is shown only after passing checks ✅
+**Workflow:** Mastermind → Workhorse → Devil's Advocate → Final Verified Plan
+If issues are found, work goes **back to Workhorse to fix**, then it's **re-checked** (max 2 rounds). We never claim verification that didn't actually run.
 
 ---
 
 ## 🚀 How to Use
 
-1. Open `index.html` in your browser (or run the live preview)
-2. Enter:
-   - **Event Type** — College Fest, Workshop, Birthday, Corporate, Wedding, Conference, Other
-   - **Event Date**
-   - **Total Budget (₹)**
-   - **Number of Guests**
-3. Click **"Generate My Event Plan"**
-4. Watch the agents work step-by-step in the live log
-5. Get your final plan:
-   - 🕒 **Schedule** — time-by-time timeline
-   - 💰 **Budget Split** — category-wise amounts (always adds up to your budget)
-   - ✅ **Checklist** — tick items off as you complete them
-   - 😈 **Risk Report** — what Devil's Advocate found and fixed
-6. **Print / Download / Copy** your plan
+1. Open `index.html` (or the live preview)
+2. Click **"Create My Event Plan"**
+3. Fill the form: Event Name, Type, Date, Location, Budget (₹), Guests, Requirements (optional)
+4. Click **"✦ Generate My Event Plan"** and watch the agents work in the live log
+5. Explore your dashboard:
+   - **A. Event Overview** — summary + final approval status
+   - **B. Smart Schedule** — timeline with start/end times, assigned teams, overlap detection (click any activity to edit)
+   - **C. Smart Budget** — 7 categories, donut chart, progress bars, editable amounts, overspend warnings
+   - **D. Smart Checklist** — priorities, deadlines, assignees, live progress
+   - **😈 Quality Check** — every check that actually ran, plus revision history
+6. **Regenerate**, **Print / Save PDF**, **Download (.txt)** or **Copy** your plan anytime
 
 ---
 
@@ -48,19 +41,27 @@ A simple web app where **three AI agents work as a team** to create a practical,
 
 ```
 Promot-war/
-├── index.html          ← Main page (form + plan display)
+├── index.html          ← Landing page + planner + dashboard (3 views)
 ├── css/
-│   └── style.css       ← All styles (simple, no frameworks)
+│   └── style.css       ← Premium SaaS styles (Inter font, #6955E8 palette)
 ├── js/
 │   ├── agents.js       ← The 3 agents' brain (Mastermind, Workhorse, Devil's Advocate)
-│   └── app.js          ← UI logic (connects form → agents → animated workflow)
+│   └── app.js          ← UI logic (views, workflow animation, donut chart, editing, export)
 └── README.md           ← This file
 ```
 
-**Why this structure?** Simple and easy to understand:
-- `agents.js` = pure logic (can be tested separately, no UI code mixed in)
-- `app.js` = only handles clicks, animations and showing results
+**Why this structure?** Simple and maintainable:
+- `agents.js` = pure logic (testable separately, no UI code)
+- `app.js` = only handles clicks, animations and rendering
 - No build step, no npm, no API key — works 100% in the browser
+
+---
+
+## 🧪 Demo Mode (Important)
+
+No live AI API is connected. Plans are **sample-generated locally** in your browser using smart templates, and the UI clearly labels this as **Demo Mode**. Quality checks (budget math, overlap detection, etc.) genuinely run on your plan — we never pretend a mock response came from a live AI model.
+
+To connect a real AI backend later, replace `runAgentWorkflow()` in `js/agents.js` with API calls while keeping the same Mastermind → Workhorse → Devil's Advocate flow.
 
 ---
 
@@ -86,17 +87,19 @@ This is a static website — deploy anywhere for free:
 | Budget ₹5,000 for 500 guests | 🚨 Budget per guest too low |
 | Past date | 🚨 Event date in the past |
 | Budget ₹5,00,000 for 50 guests | ⚠️ Budget per guest very high (overspending risk) |
-| 2,000 guests | ⚠️ Large crowd — needs security & permission |
-| Sunday date | ⚠️ Vendors may charge extra |
+| 2,000 guests, small venue budget | 🚨 Venue capacity mismatch |
+| Requirements: "projector needed" | ✅ Auto-added to checklist |
+| Requirements: "vegetarian food" | ✅ Auto-added to checklist |
 
 ---
 
 ## 💡 Why 3 Agents (not 1)?
 
 A single AI drafts fast but can't reliably catch its own mistakes. By giving the **checker role to a separate agent** (Devil's Advocate), the system:
-- Catches overspending before it happens
-- Ensures budget totals always add up
-- Makes sure critical tasks (venue, food) are never forgotten
+- Catches overspending before it happens (budget never silently exceeds)
+- Detects schedule overlaps with real time comparison
+- Ensures critical tasks (venue, food) are never forgotten
+- Checks guest count vs venue capacity
 - Produces a plan that's **practical, checked and ready to use**
 
 ---
