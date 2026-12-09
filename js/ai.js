@@ -21,7 +21,8 @@
 const LiveAI = (function () {
   const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
   const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
-  const GEMINI_KEY_HINT = /^AIza[\w-]+$/;
+  // Google API keys: classic "AIza…" AND the new AI Studio "AQ.…" format
+  const GEMINI_KEY_HINT = /^(AIza[\w-]{20,}|AQ\.[\w-]{20,})$/;
   const TIMEOUT_MS = 60000;
 
   /* ---------- Prompt ---------- */
@@ -80,9 +81,13 @@ Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day).
     return text;
   }
 
+  function isValidKey(k) {
+    return !!k && GEMINI_KEY_HINT.test(k.trim());
+  }
+
   async function fetchGemini(ev, apiKey) {
-    if (!apiKey || !/^AIza[\w-]+$/.test(apiKey.trim())) {
-      throw new Error("Gemini key missing or malformed (AI Studio keys start with \"AIza\")");
+    if (!isValidKey(apiKey)) {
+      throw new Error('Gemini key missing or malformed (AI Studio keys start with "AIza" or "AQ.")');
     }
     const data = await postJSON(GEMINI_URL + "?key=" + encodeURIComponent(apiKey.trim()), {
       method: "POST",
