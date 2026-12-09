@@ -190,3 +190,50 @@ no axe-core/Lighthouse/screen-reader pass (approximated by 42 computed accessibi
 `vercel.json` response headers have not been *observed* on the live host from this sandbox,
 `noImplicitAny` (294 sites) and `strictNullChecks` (120 sites) are deferred with their costs measured,
 the unused-CSS sweep needs visual confirmation, and the deployed Vercel build must be refreshed.
+
+### Fifth pass (round 3 of the optimization brief) — running the app, not reading it
+
+**173 assertions · 0 ESLint problems · 0 `tsc` errors · CI now executes the app headlessly (2 demo steps).**
+
+The method changed: `tools/demo.js` boots the real page in jsdom, fills the real form, dispatches the
+real submit and prints what the agents produced. Doing that found a defect that two passes of code
+reading had missed, and it was a big one.
+
+**`js/ai.js` passed `referrer: "planora-event-planner"` as a fetch option.** `fetch()` validates
+`referrer` through the `Request` constructor, which requires an absolute URL, so the call threw
+`TypeError: Referrer "planora-event-planner" is not a valid URL.` **before opening a socket** — in
+Chrome, Safari and Node alike. Every live Pollinations request therefore failed locally, the workflow
+caught it, fell back to `demo-fallback`, and the dashboard blamed "the live API" — which is exactly why
+it read as an environment problem instead of a code problem.
+
+This invalidated a claim in the Fourth pass above: *"three live calls per plan"* was not true. The
+Fourth pass scored J3 **18/20** for a live pipeline that could not run; in hindsight that was two
+points too generous. This pass scores J3 **19/20** for one that does — a lower-risk claim, not a
+higher one, and the correction is recorded rather than quietly rewritten.
+
+Why the suite missed it: the live-mode double answered with a hand-made `{ ok: true, json() }` object
+and never constructed a `Request`, so no test ever validated the options the app passed. Both halves
+are fixed — the option is now the page's own origin, `LIV1` asserts the old value still throws, and
+`LIV2`–`LIV8` drive three **real HTTP round trips** against a loopback endpoint
+(`tests/helpers/live-stub.js`: real requests, real responses, fixed model answers — the plumbing, not
+the model). `LIV9`/`LIV10` repeat it on the BYOK path and prove the key never appears in a URL.
+
+Two further defects, both found by reading the new audit trail rather than by inspection:
+`fixPlan()` used to clear the `overlap` flag without moving the times (so the same error was reported
+again after "revision"), and `req-projector`/`req-veg` promised a fix the fixer never made. The Risk
+Analysis tab now lists all **14 checks by name** with what each verifies — the sentence "every check
+below actually ran" is now evidence, with `CHK1`–`CHK5` pinning its shape, its DOM, its persistence
+and the honesty of its failures.
+
+| Judge | After pass 4 | After pass 5 | Reason |
+|---|---|---|---|
+| J1 Problem/Innovation | 26/30 | 26/30 | scope unchanged by design; no features added or removed |
+| J2 UI/UX | 15/15 | **15/15** | visuals untouched; the new audit-trail rows measure 7.5–15.2:1 and mark pass/fail in words |
+| J3 AI multi-agent | 18/20 | **19/20** | pass 4 was overstated (live transport was dead). Three live calls now complete and are proven over real HTTP; still one model provider chain + deterministic core, no streaming, no independent evaluation of model output quality |
+| J4 Backend/Security/Eng | 15/15 | 15/15 | ceiling unchanged; evidence deeper — CI executes the pipeline, and the key-transport claim is now observed, not inferred |
+| J5 Real-world practicality | 17/20 | 17/20 | still no accounts, plan library or shared persistence |
+| **Total** | **91/100** | **92/100** | +1 for a live pipeline that verifiably runs |
+
+`Hackathon-ready: YES`, with one owner action unchanged from pass 4: redeploy Vercel (the live URL still
+serves a pre-#12 build) and click **Live AI Mode** once, so the last evidence gap — a handshake with the
+real endpoint, unreachable from this sandbox — is closed in a browser.

@@ -496,3 +496,20 @@ input, select, textarea { font-family: inherit; }
 .advisory-box { margin-top: 16px; }
 #advisoryBox h3 { font-size: 14px; margin-bottom: 10px; color: var(--heading); }
 .advisory-note { font-size: 12.5px; color: var(--muted); margin-top: 4px; font-style: italic; }
+
+/* --- Deterministic audit trail (Devil's Advocate: what actually ran) --- */
+.checks-ran { margin-top: 18px; }
+.checks-ran h3 { display: flex; align-items: center; gap: 8px; font-size: 15.5px; margin-bottom: 10px; }
+.check-list { list-style: none; display: grid; gap: 8px; }
+.check-list li { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; border-radius: 10px; background: var(--bg-secondary); font-size: 13.5px; line-height: 1.5; }
+.check-list .mark { flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; background: #E8F7F0; color: var(--success-ink); }
+.check-list li.warn .mark { background: #FDF3E3; color: var(--warning-ink); }
+.check-list li.bad .mark { background: #FCEBED; color: var(--error-ink); }
+.check-list b { color: var(--heading); display: block; }
+.check-list .cd { display: block; color: var(--muted); font-size: 12.5px; }
+.check-list .fix { display: block; margin-top: 3px; color: var(--error-ink); font-size: 12.5px; font-weight: 500; }
+@media (prefers-contrast: more) {
+  .check-list li { border: 1px solid var(--border); }
+  .check-list .mark { border: 1px solid currentColor; }
+}
+@media (forced-colors: active) { .check-list .mark { forced-color-adjust: none; } }

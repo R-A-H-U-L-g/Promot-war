@@ -24,6 +24,20 @@
 
 const LiveAI = (function () {
   const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
+
+  /**
+   * fetch()'s `referrer` option is validated by the Request constructor and
+   * MUST be an absolute URL. A bare project slug ("planora-event-planner")
+   * throws a TypeError before any socket is opened — which is precisely how
+   * Pollinations live mode was disabled in every browser while still looking
+   * like an unreachable API. Use the page's own origin so the Referer is
+   * truthful on GitHub Pages, Vercel and localhost alike.
+   */
+  const FALLBACK_REFERRER = "https://r-a-h-u-l-g.github.io/Promot-war/";
+  function requestReferrer() {
+    const origin = typeof window !== "undefined" && window.location ? window.location.origin : "";
+    return /^https?:\/\/[^/]+$/i.test(origin) ? origin + "/" : FALLBACK_REFERRER;
+  }
   const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
   /* Dec 2026: gemini-2.5-flash is deprecated & access-limited; try in order,
      fall through on 403/404/429 (quota, deprecation-routing, access). */
@@ -205,7 +219,7 @@ Reply with ONLY valid JSON:
     const data = await postJSON(POLLINATIONS_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      referrer: "planora-event-planner",
+      referrer: requestReferrer(),
       body: JSON.stringify({
         model: "openai",
         messages: [{ role: "user", content: promptText }],
@@ -434,7 +448,7 @@ Reply with ONLY valid JSON:
   return {
     mastermindDraft, draftPlan, devilReview, ping, extractJSON,
     normSteps, normSchedule, normBudget, normChecklist, normFindings, normTime,
-    VALID_CATS, GEMINI_KEY_HINT,
+    VALID_CATS, GEMINI_KEY_HINT, requestReferrer,
     /**
      * Which transport the Gemini key is currently using ("header" or "query").
      * Read-only is enough for the UI and for the acceptance tests; it is set to

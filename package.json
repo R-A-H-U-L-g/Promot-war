@@ -9,7 +9,11 @@
     "typecheck": "tsc -p tsconfig.json",
     "measure": "node tools/measure-esc.js",
     "check": "npm run lint && npm run typecheck && npm run test",
-    "serve": "python3 -m http.server 8000"
+    "serve": "python3 -m http.server 8000",
+    "demo": "node tools/demo.js --mode demo",
+    "demo:mock": "node tools/demo.js --mode mock-live",
+    "demo:pollinations": "node tools/demo.js --mode pollinations",
+    "demo:gemini": "node tools/demo.js --mode gemini"
   },
   "devDependencies": {
     "eslint": "^9.39.5",

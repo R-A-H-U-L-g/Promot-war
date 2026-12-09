@@ -40,8 +40,29 @@ jobs:
       - name: TypeScript (tsc --checkJs, no emit)
         run: npm run typecheck
 
-      - name: Acceptance suite (155 jsdom assertions)
+      - name: Acceptance suite (173 jsdom assertions)
         run: npm test
+
+      # The pipeline is executed, not just asserted about: boot the real page in
+      # jsdom, submit the form and read what the agents produced. Both runs are
+      # network-free (the live-path run talks to a loopback stub, and its model
+      # answers are fixtures — that proves the plumbing, never a live model).
+      - name: Headless end-to-end demo (offline pipeline)
+        run: |
+          set -o pipefail
+          npm run demo | tee demo-demo.txt
+          grep -q 'plan.source   : demo' demo-demo.txt
+          grep -q 'AI calls made : 0' demo-demo.txt
+          grep -q 'AUDIT TRAIL (14 CHECKS)' demo-demo.txt
+          grep -q 'PASSED — the checked plan is ready to use' demo-demo.txt
+
+      - name: Headless end-to-end demo (live path over loopback HTTP)
+        run: |
+          set -o pipefail
+          npm run demo:mock | tee demo-mock.txt
+          grep -q 'plan.source   : live-pollinations' demo-mock.txt
+          grep -q 'AI calls made : 3' demo-mock.txt
+          grep -q 'Referer: http://localhost:8000/' demo-mock.txt
 
       - name: Efficiency measurements (informational log)
         run: npm run measure

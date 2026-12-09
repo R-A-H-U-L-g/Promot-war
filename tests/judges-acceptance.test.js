@@ -1,6 +1,7 @@
 /* Five-judge acceptance suite — real DOM, real app scripts */
 const fs = require("fs");
 const path = require("path");
+const { startLiveStub } = require("./helpers/live-stub.js");
 const { JSDOM } = require("jsdom");
 const REPO = path.join(__dirname, "..");
 
@@ -198,6 +199,10 @@ const auditDraft = { findings: [{ severity: "medium", title: "Noise permission f
   let liveFetches = [];
   const mockOk = (payload) => ({ ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(payload) } }] }) });
   const mockLive = async (url, opts) => {
+    /* Build a real Request so malformed fetch options cannot hide behind this
+       double. A bare `referrer` slug used to make live mode die silently
+       precisely because nothing ever validated the options object. */
+    void new Request(url, { method: (opts && opts.method) || "GET", headers: (opts && opts.headers) || {}, referrer: opts && opts.referrer });
     const body = JSON.parse(opts.body);
     const prompt = body.messages[0].content;
     liveFetches.push(prompt.slice(0, 40));
@@ -817,6 +822,114 @@ const auditDraft = { findings: [{ severity: "medium", title: "Noise permission f
     const panels = Array.from(dash.querySelectorAll('[role="tabpanel"]'));
     return tabs.length === 5 && panels.length === 5 && tabs.every((tb) => { const id = tb.getAttribute("aria-controls"); return !!id && wLive.document.getElementById(id) && wLive.document.getElementById(id).getAttribute("role") === "tabpanel"; }) && panels.every((pn) => (pn.getAttribute("aria-labelledby") || "").length > 0);
   })());
+
+
+  /* ---------- CHK: the audit trail behind "every check actually ran" ---------- */
+  const storedPlan = stored(wLive) || {};
+  const rep = storedPlan.report || {};
+  t("CHK1 the persisted report carries one entry per deterministic check", (() => {
+    const c = rep.checks || [];
+    return c.length === 14 && c.every((x) => x.id && x.name && x.verifies && typeof x.passed === "boolean" && x.detail && x.level);
+  })());
+  const brokenPlan = () => {
+    const p0 = wLive.AgentTrio.buildPlan({ eventName: "Broken Bash", eventType: "corporate", date: "2020-01-01", location: "Nowhere", budget: 4000, guests: 1500, requirements: "projector, vegetarian" });
+    p0.schedule[1].startTime = p0.schedule[0].startTime;                  // force an overlap
+    p0.budget.categories[0].amount = 999999;                              // blow the budget
+    p0.checklist[0].items = [];                                           // drop must-do tasks
+    return p0;
+  };
+  t("CHK2 the first audit flags the real mistakes and every id is in the trail", (() => {
+    const bp = brokenPlan();
+    const r = wLive.AgentTrio.DevilsAdvocate.checkPlan(bp, bp.eventData);
+    const ids = new Set((r.checks || []).map((c) => c.id));
+    const flagged = r.checks.filter((c) => !c.passed).map((c) => c.id);
+    const findings = [...r.issues, ...r.warnings].map((f) => f.id);
+    return findings.length >= 4 && findings.every((id) => ids.has(id)) &&
+      flagged.includes("date-past") && flagged.includes("budget-exceeds") &&
+      flagged.includes("schedule-overlap") && flagged.includes("checklist-missing");
+  })());
+  t("CHK2b revision clears every finding that can be fixed", (() => {
+    const r = wLive.AgentTrio.runRevisions(brokenPlan());
+    const flagged = new Set(r.report.checks.filter((c) => !c.passed).map((c) => c.id));
+    // budget, overlaps, missing must-do tasks and ignored requirements are all fixable
+    return !flagged.has("budget-exceeds") && !flagged.has("schedule-overlap") &&
+      !flagged.has("checklist-missing") && !flagged.has("req-veg") && r.rounds >= 1;
+  })());
+  t("CHK2c the impossible findings stay flagged instead of being hidden", (() => {
+    const r = wLive.AgentTrio.runRevisions(brokenPlan());
+    const flagged = r.report.checks.filter((c) => !c.passed).map((c) => c.id);
+    // an event dated in the past and a 1500-guest plan on Rs 4,000 cannot be revised away
+    return flagged.includes("date-past") && r.report.passed === false && r.report.issues.length >= 1;
+  })());
+  t("CHK2d re-sequencing fixes the times, not just the overlap marker", (() => {
+    const r = wLive.AgentTrio.runRevisions(brokenPlan());
+    const timed = r.plan.schedule.filter((x) => x.startTime !== "All Day");
+    let ok = true;
+    for (let i = 0; i < timed.length - 1; i++) {
+      if (r.plan && wLive.eval("AgentTrio.timeToMinutes('" + timed[i].endTime + "')") > wLive.eval("AgentTrio.timeToMinutes('" + timed[i + 1].startTime + "')")) ok = false;
+    }
+    return ok && timed.every((x, i) => i === 0 || x.order >= 1);
+  })());
+  t("CHK3 the audit trail is visible text in the quality tab, not colour alone", (() => {
+    const box = wLive.document.getElementById("checksRan");
+    if (!box || box.hidden) return false;
+    const rows = box.querySelectorAll(".check-list li");
+    const marks = Array.from(box.querySelectorAll(".mark"));
+    return rows.length === 14 && marks.every((m) => m.getAttribute("aria-hidden") === "true") &&
+      /Checks performed/.test(box.textContent) && /Venue budget fits the guest count/.test(box.textContent);
+  })());
+  t("CHK4 a check that failed says so in words", (() => {
+    const bad = wLive.AgentTrio.buildPlan({ eventName: "Past Party", eventType: "birthday", date: "2019-05-05", location: "Home", budget: 5000, guests: 30, requirements: "" });
+    const r = wLive.AgentTrio.DevilsAdvocate.checkPlan(bad, bad.eventData);
+    const past = (r.checks || []).find((c) => c.id === "date-past");
+    return !!past && past.passed === false && past.level === "error" &&
+      /future/i.test(past.name) && /already happened/i.test(past.detail);
+  })());
+  t("CHK5 the trail survives a refresh (it is persisted, not re-derived at render)", (() => {
+    const st = stored(wLive);
+    return !!st && !!st.report && Array.isArray(st.report.checks) && st.report.checks.length === 14;
+  })());
+
+  /* ---------- LIV: the live path over real HTTP (loopback stub) ---------- */
+  const stub = await startLiveStub();
+  const wSrv = boot(stub.fetch);
+  wSrv.document.querySelector('[data-nav="create"]').click();
+  wSrv.document.querySelector('input[name="aiSource"][value="pollinations"]').checked = true;
+  fillForm(wSrv);
+  submit(wSrv);
+  await until(() => dashReady(wSrv), 25000);
+  const srvPlan = (wSrv.localStorage.getItem("planora.lastPlan") && JSON.parse(wSrv.localStorage.getItem("planora.lastPlan")).plan) || {};
+  t("LIV1 the request options are browser-valid (referrer bug class)", (() => {
+    const ref = wSrv.LiveAI.requestReferrer();
+    if (!/^https?:\/\/[^/]+\/$/i.test(ref)) return false;
+    new Request("https://text.pollinations.ai/openai", { method: "POST", referrer: ref });  // must not throw
+    let threw = false;
+    try { new Request("https://text.pollinations.ai/openai", { method: "POST", referrer: "planora-event-planner" }); } catch (e) { threw = true; }
+    return threw;  // and the old value really was rejected, so this test has teeth
+  })());
+  t("LIV2 all three agents made a real HTTP call", stub.seen.length === 3 && stub.seen.every((r) => r.method === "POST" && /openai/.test(r.url)));
+  t("LIV3 every call carried a valid Referer the endpoint accepts", stub.seen.every((r) => /^http(s)?:\/\/[^/]+\/$/.test(r.referer || "")));
+  t("LIV4 prompts reached the endpoint intact (3 distinct agent briefs)", stub.seen.every((r) => r.bytes > 300) && new Set(stub.seen.map((r) => r.bytes)).size === 3);
+  t("LIV5 the live plan survives validation and is labelled live", srvPlan.source === "live-pollinations" && srvPlan.liveCalls && srvPlan.liveCalls.mastermind === true && srvPlan.liveCalls.workhorse === true && srvPlan.liveCalls.devil === true);
+  t("LIV6 the live draft is the stub's, not the template's", (srvPlan.schedule || []).length === 6 && (srvPlan.schedule || []).every((x) => /^Activity \d+$/.test(x.title)));
+  t("LIV7 the Devil's live second opinion renders as advisory", !wSrv.document.getElementById("advisoryBox").hidden && /Noise permission for evening music/.test(wSrv.document.getElementById("advisoryBox").textContent));
+  t("LIV8 token model recorded from the live response", srvPlan.aiStats && /openai/.test(String(srvPlan.aiStats.model)));
+  await stub.close();
+
+  const stubG = await startLiveStub();
+  const wKey = boot(stubG.fetch);
+  wKey.document.querySelector('[data-nav="create"]').click();
+  wKey.document.querySelector('input[name="aiSource"][value="gemini"]').checked = true;
+  wKey.document.querySelector('input[name="aiSource"][value="gemini"]').dispatchEvent(new wKey.Event("change", { bubbles: true }));
+  wKey.document.getElementById("geminiKey").value = "AQ." + "test".padEnd(34, "x");
+  wKey.document.getElementById("geminiKey").dispatchEvent(new wKey.Event("input", { bubbles: true }));
+  fillForm(wKey);
+  submit(wKey);
+  await until(() => dashReady(wKey), 25000);
+  const gPlan = (wKey.localStorage.getItem("planora.lastPlan") && JSON.parse(wKey.localStorage.getItem("planora.lastPlan")).plan) || {};
+  t("LIV9 BYOK Gemini also completes a real round trip", gPlan.source === "live-gemini" && stubG.seen.length === 3 && stubG.seen.every((r) => /generateContent/.test(r.url)));
+  t("LIV10 the key travels in a header, never in a URL or log line", stubG.seen.every((r) => r.apiKeyHeader && !r.queryKey && !r.url.includes("AIza") && !r.url.includes("AQ.")));
+  await stubG.close();
 
   console.log("\n================ JUDGES' ACCEPTANCE SUITE ================");
   console.log(results.join("\n"));

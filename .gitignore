@@ -11,3 +11,7 @@ node_modules/
 
 # Generated capture/mockup artifacts
 screenshots/
+
+# headless demo transcripts (CI artifacts, regenerate with `npm run demo`)
+demo-*.txt
+plan.txt

@@ -1071,6 +1071,30 @@ function renderQuality(report, revisionLog) {
         ? `<div class="risk-item ok"><strong>✅ After revision, all serious errors are resolved.</strong> Remaining items are warnings to keep in mind.</div>`
         : `<div class="risk-item error"><strong>🚨 Some errors could not be auto-fixed.</strong> Please adjust your inputs and regenerate.</div>`);
   }
+  /* Audit trail. The panel promises "every check below actually ran" — this is
+     the evidence for that sentence: one row per deterministic check the Devil's
+     Advocate performs, with what it verifies and whether it flagged anything.
+     It comes from AgentTrio.DevilsAdvocate.checkPlan(), not from this file. */
+  const ran = report.checks || [];
+  const box = $("checksRan");
+  if (box) {
+    if (ran.length) {
+      const clean = ran.filter((c) => c.passed).length;
+      box.hidden = false;
+      box.innerHTML = `<h3><span class="ico" aria-hidden="true">🔍</span> Checks performed — ${num(clean, 0)}/${num(ran.length, 0)} clean</h3>
+        <ul class="check-list">${ran.map((c) => `
+          <li class="${c.passed ? "ok" : (c.level === "warning" ? "warn" : "bad")}">
+            <span class="mark" aria-hidden="true">${c.passed ? "✓" : (c.level === "warning" ? "!" : "✗")}</span>
+            <span><b>${esc(c.name)}</b>
+            <span class="cd">${esc(c.verifies)}</span>
+            ${c.passed ? "" : `<span class="fix">${esc(c.detail)}</span>`}</span>
+          </li>`).join("")}</ul>`;
+    } else {
+      box.hidden = true;
+      box.innerHTML = "";
+    }
+  }
+
   // Live AI second-opinion audit (advisory, clearly separated from real checks)
   const adv = $("advisoryBox");
   if (adv) {
@@ -1079,7 +1103,7 @@ function renderQuality(report, revisionLog) {
       adv.innerHTML = `<h3><span class="ico" aria-hidden="true">🤖</span> Live AI second opinion — advisory (not deterministic checks)</h3>` +
         report.liveFindings.map((f) => `
         <div class="risk-item warning">
-          <strong>⚠️ ${esc(f.title)}</strong>
+          <strong><span class="ico" aria-hidden="true">⚠️</span> ${esc(f.title)}</strong>
           <div>${esc(f.detail)}</div>
           ${f.fix ? `<span class="fix">${esc(f.fix)}</span>` : ""}
         </div>`).join("") +
