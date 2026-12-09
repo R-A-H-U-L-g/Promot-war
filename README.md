@@ -64,9 +64,12 @@ Promot-war/
 │   └── screenshot.js   ← 16:9 capture of the real page (uses your installed Chrome)
 ├── tests/
 │   ├── judges-acceptance.test.js  ← 173 DOM tests: A11Y×42, T×29, OPT×27, SEC×21, BND×20, LIV×10, L×8, CHK×8
-│   └── helpers/live-stub.js ← loopback HTTP stand-in for both AI endpoints (real Request, fixed answers)
+│   └── helpers/
+│       ├── live-stub.js ← loopback HTTP stand-in for both AI endpoints (real Request, fixed answers)
+│       └── jsdom-app.js ← the boot/fill/submit harness shared by both dev tools
 ├── tools/
 │   ├── demo.js         ← headless end-to-end run: boots the page, submits the form, prints the result
+│   ├── measure-a11y.js ← axe-core 4.14.1 over three page states (jsdom engine, CI-gated)
 │   ├── measure-esc.js  ← dev-only perf harness: proves the esc() and DOM-query numbers
 │   └── measure-dom.js  ← dev-only: DOM-write counts (78 → 2 for key typing)
 ├── types/
@@ -74,9 +77,9 @@ Promot-war/
 ├── tsconfig.json       ← dev-only typecheck of the three scripts (no build step, no emit)
 ├── eslint.config.mjs   ← dev-only lint rules (0 problems today)
 ├── OPTIMIZATION_REPORT.md ← 9-phase audit: issues found, fixes, measurements, limits
-├── package.json        ← dev-only: jsdom + eslint + typescript. Runtime dependencies: none
+├── package.json        ← dev-only: jsdom + eslint + typescript + axe-core. Runtime dependencies: none
 ├── vercel.json         ← zero-config static deploy + security response headers
-├── .github/workflows/ci.yml ← CI: lint + typecheck + 173 tests + 2 headless demo runs + smoke test
+├── .github/workflows/ci.yml ← CI: lint + types + 173 tests + 2 demo runs + axe-core + smoke test
 ├── JUDGES_REPORT.md    ← 5-judge evaluation (86/100) + post-report hardening log
 └── README.md           ← This file
 ```
@@ -141,7 +144,13 @@ Static browser app — there is no server, no cookie, no session, no database. W
 - **One announcement, not two**: `#toast` is `aria-hidden` because `announce()` already mirrors its text into the single polite live region.
 - **Target sizes**: buttons 44–48 px, icon buttons 44 px — past WCAG 2.2's 2.5.8 minimum and 2.5.5's 44 px enhanced target; the two inline controls (editable titles, "Remove saved key") fall under 2.5.8's inline exception.
 - **Other**: `prefers-reduced-motion` respected in CSS *and* in the scrolls JS triggers itself (`scrollBehavior()`), `<noscript>` explains why JS is required, every control has an accessible name, decorative emoji are `aria-hidden` so they are not read aloud.
-- **Verified how?** 42 A11Y assertions plus 27 OPT assertions in the suite. No axe-core/Lighthouse run is claimed — there is no browser in the sandbox that produced this; see `OPTIMIZATION_REPORT.md` → *Remaining limits*.
+- **Verified how?** 42 A11Y assertions + 27 OPT assertions in the suite, **plus a real axe-core run**:
+  `npm run a11y` executes axe-core 4.14.1 (WCAG 2 A/AA + best-practice) in jsdom against three page states
+  — landing, planner with validation errors, dashboard with a generated plan — and reports **0 violations**
+  (31/37/32 rules passed). CI fails on any serious/critical violation. What is still *not* claimed:
+  Lighthouse, a screen-reader pass, or the three rules axe cannot decide without a layout engine
+  (`color-contrast`, `landmark-one-main`, `page-has-heading-one`) — those are covered by computed ratios
+  and explicit assertions instead. See `OPTIMIZATION_REPORT.md` → *Round 3*.
 
 ### 🧪 Tests and linting
 
@@ -152,6 +161,7 @@ npm test           # 173 acceptance tests: 3 views, form, agents, budget maths, 
                    # A11Y×42, T×29, OPT×27, SEC×21, BND×20, LIV×10, L×8, CHK×8, S×4, F×3, E×1
 npm run lint       # eslint over js/, tests/ and tools/ — currently 0 problems
 npm run typecheck  # tsc --checkJs against the three scripts — currently 0 errors (was 83)
+npm run a11y       # axe-core 4.14 over 3 real page states (0 violations today, non-zero exit on serious+)
 npm run measure    # before/after numbers for the efficiency claims in OPTIMIZATION_REPORT.md
 npm run check      # lint + typecheck + test, in one go
 ```
