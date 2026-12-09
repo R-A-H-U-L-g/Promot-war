@@ -1,9 +1,15 @@
 /* ============================================================
    PLANORA — LiveAI connector
    ------------------------------------------------------------
-   Real live AI using Pollinations.ai — a FREE, keyless, open
-   text-generation API (no signup, no token, CORS-enabled, works
-   directly from the browser). The repo needs no secrets.
+   Real live AI with two providers, both usable from a static
+   repo with NO server:
+
+   1. "pollinations" (default) — Pollinations.ai text API.
+      Free, keyless, no signup. Called straight from the browser.
+   2. "gemini" — Google Gemini (gemini-2.5-flash) on the Google AI
+      Studio FREE tier. The user pastes their own key; it is stored
+      only in their browser (localStorage) and sent only to
+      googleapis.com. Nothing is committed to the repo.
 
    Honesty rules:
    - If the API fails / is unreachable / returns junk, we fall
@@ -13,8 +19,9 @@
    ============================================================ */
 
 const LiveAI = (function () {
-  const ENDPOINT = "https://text.pollinations.ai/openai";
-  const TIMEOUT_MS = 50000;
+  const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
+  const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+  const TIMEOUT_MS = 60000;
 
   /* ---------- Prompt ---------- */
   function buildPrompt(ev) {
@@ -33,30 +40,66 @@ Reply with ONLY valid JSON (no markdown, no commentary) in exactly this shape:
 Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day). Priority is "high", "medium" or "low". Honour every stated requirement somewhere in the plan.`;
   }
 
-  /* ---------- Fetch with timeout ---------- */
-  async function fetchDraft(ev) {
+  /* ---------- Fetch helpers (shared timeout) ---------- */
+  async function postJSON(url, options) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
-      const res = await fetch(ENDPOINT, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        referrer: "planora-event-planner",
-        signal: controller.signal,
-        body: JSON.stringify({
-          model: "openai",
-          messages: [{ role: "user", content: buildPrompt(ev) }],
-          temperature: 0.6,
-        }),
-      });
-      if (!res.ok) throw new Error("API responded " + res.status);
-      const data = await res.json();
-      const text = data?.choices?.[0]?.message?.content;
-      if (!text) throw new Error("Empty response from API");
-      return text;
+      const res = await fetch(url, { ...options, signal: controller.signal });
+      if (!res.ok) {
+        let detail = "";
+        try {
+          const err = await res.json();
+          detail = err?.error?.message ? " — " + String(err.error.message).slice(0, 140) : "";
+        } catch (e) { /* no JSON body */ }
+        throw new Error("API responded " + res.status + detail);
+      }
+      return res.json();
+    } catch (err) {
+      if (err.name === "AbortError") throw new Error("Timed out after " + TIMEOUT_MS / 1000 + "s");
+      throw err;
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  async function fetchPollinations(ev) {
+    const data = await postJSON(POLLINATIONS_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      referrer: "planora-event-planner",
+      body: JSON.stringify({
+        model: "openai",
+        messages: [{ role: "user", content: buildPrompt(ev) }],
+        temperature: 0.6,
+      }),
+    });
+    const text = data?.choices?.[0]?.message?.content;
+    if (!text) throw new Error("Empty response from Pollinations");
+    return text;
+  }
+
+  async function fetchGemini(ev, apiKey) {
+    if (!apiKey || !/^AIza[\w-]+$/.test(apiKey.trim())) {
+      throw new Error("Gemini key missing or malformed (AI Studio keys start with \"AIza\")");
+    }
+    const data = await postJSON(GEMINI_URL + "?key=" + encodeURIComponent(apiKey.trim()), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: buildPrompt(ev) }] }],
+        generationConfig: { temperature: 0.6, responseMimeType: "application/json" },
+      }),
+    });
+    const parts = data?.candidates?.[0]?.content?.parts;
+    const text = Array.isArray(parts) ? parts.map((p) => p.text || "").join("") : "";
+    if (!text) throw new Error("Empty response from Gemini");
+    return text;
+  }
+
+  async function fetchDraft(ev, opts = {}) {
+    if (opts.provider === "gemini") return fetchGemini(ev, opts.geminiKey);
+    return fetchPollinations(ev);
   }
 
   /* ---------- Robust JSON extraction ---------- */
@@ -166,10 +209,10 @@ Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day).
     return count >= 5 ? groups : null;
   }
 
-  /* ---------- Public: returns {plan, source} or throws ---------- */
-  async function draftPlan(eventData) {
-    const { Mastermind, Workhorse } = window.AgentTrio;
-    const text = await fetchDraft(eventData);
+  /* ---------- Public: returns a plan draft or throws ---------- */
+  async function draftPlan(eventData, opts = {}) {
+    const { Mastermind } = window.AgentTrio;
+    const text = await fetchDraft(eventData, opts);
     const json = extractJSON(text);
     const schedule = normSchedule(json.schedule);
     const budget = normBudget(json.budget, eventData.budget);
@@ -181,11 +224,11 @@ Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day).
       eventData,
       steps: Mastermind.breakTask(eventData), // Mastermind stays deterministic — honest
       schedule, budget, checklist,
-      source: "live", // which model answered is unknown beyond the API id; we don't claim more
+      provider: opts.provider === "gemini" ? "gemini" : "pollinations",
     };
   }
 
-  return { draftPlan, extractJSON, normSchedule, normBudget, normChecklist, normTime, buildPrompt, VALID_CATS };
+  return { draftPlan, extractJSON, normSchedule, normBudget, normChecklist, normTime, buildPrompt, VALID_CATS, GEMINI_KEY_HINT: /^AIza[\w-]+$/ };
 })();
 
 if (typeof window !== "undefined") {

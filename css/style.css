@@ -180,7 +180,12 @@ input, select, textarea { font-family: inherit; }
 .demo-banner.warn { background: #FDECEC; border-color: #F5C6C6; color: #8B1E1E; }
 
 /* AI source toggle */
-.source-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 22px; }
+.source-toggle { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 22px; }
+.key-row { margin-top: 12px; border: 1px solid var(--border); background: var(--bg); border-radius: 12px; padding: 14px 16px; }
+.key-row .field span { display: flex; align-items: center; gap: 6px; }
+.key-row small a { color: var(--primary); font-weight: 600; }
+.link-btn { background: none; border: none; color: var(--muted); font-size: 12.5px; text-decoration: underline; padding: 4px 0; align-self: flex-start; }
+.link-btn:hover { color: var(--error); }
 .source-opt input { position: absolute; opacity: 0; pointer-events: none; }
 .source-opt .src-box {
   display: flex; flex-direction: column; gap: 2px; cursor: pointer;
