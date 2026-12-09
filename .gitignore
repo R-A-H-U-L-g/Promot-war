@@ -1,3 +1,13 @@
 # Local development secrets — NEVER commit
 js/config.local.json
 .env
+
+# Generated AI mockups (binary artifacts, kept out of the repo)
+mockups/
+
+# Dev-only tooling (the shipped app has zero dependencies)
+node_modules/
+.vercel/
+
+# Generated capture/mockup artifacts
+screenshots/

@@ -5,25 +5,45 @@
    regenerate, export. Demo Mode — no live AI API.
    ============================================================ */
 
+"use strict";
+
 const $ = (id) => document.getElementById(id);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const DONUT_COLORS = ["#6955E8", "#20A779", "#F2A64A", "#2E7CD6", "#E05252", "#8B7CF0", "#6B7280"];
 
-/* SECURITY: escape user input AND model-produced strings before they touch
-   innerHTML — a form value or an AI response must never inject markup. */
-function esc(s) {
-  return String(s ?? "").replace(/[&<>"']/g, (c) => (
-    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
-  ));
-}
+/* SECURITY: every interpolated string goes through esc(), which lives in
+   agents.js as the single implementation for the whole app (text *and*
+   attribute contexts). num()/pct() guard numeric interpolations. */
+const esc = AgentTrio.esc;
+const pct = AgentTrio.pct;
+const num = AgentTrio.num;
+const clampInt = AgentTrio.clampInt;
 
 let currentPlan = null;
 let currentReport = null;
 let lastRevisionLog = [];
 let workflowBusy = false;
 
+/* ---------- Storage ----------
+   Safari private mode, embedded webviews and storage-disabled browsers make
+   localStorage.setItem throw. One wrapper keeps that from killing a plan. */
+const store = {
+  available: (() => {
+    try { localStorage.setItem("planora.probe", "1"); localStorage.removeItem("planora.probe"); return true; }
+    catch (e) { return false; }
+  })(),
+  get(key) { if (!this.available) return null; try { return localStorage.getItem(key); } catch (e) { return null; } },
+  set(key, value) { if (!this.available) return false; try { localStorage.setItem(key, value); return true; } catch (e) { return false; } },
+  remove(key) { if (!this.available) return; try { localStorage.removeItem(key); } catch (e) { /* ignore */ } },
+  getJSON(key, fallback) {
+    try { const raw = this.get(key); return raw ? JSON.parse(raw) : fallback; }
+    catch (e) { return fallback; }
+  },
+};
+
 /* ---------- AI source helpers ---------- */
 const KEY_STORAGE = "planora.geminiKey";
+let storageWarned = false;
 let localConfig = {};
 
 function getAiMode() {
@@ -32,7 +52,7 @@ function getAiMode() {
 function getGeminiKey() {
   const el = $("geminiKey");
   return (el ? el.value : "").trim()
-    || (localStorage.getItem(KEY_STORAGE) || "").trim()
+    || (store.get(KEY_STORAGE) || "").trim()
     || (localConfig.geminiKey || "");
 }
 function providerName(mode) {
@@ -46,7 +66,7 @@ if (typeof fetch === "function") fetch("js/config.local.json")
   .then((cfg) => {
     if (cfg && cfg.geminiKey) {
       localConfig = cfg;
-      log("system", "🔑 Local Gemini key loaded from js/config.local.json (gitignored — never committed).");
+      log("system", `<span aria-hidden="true">🔑</span> Local Gemini key loaded from js/config.local.json (gitignored — never committed). Key value is not shown anywhere in the UI.`);
       updateKeyStatus();
     }
   })
@@ -64,35 +84,35 @@ function pacificDay() {
 }
 function geminiQuota() {
   try {
-    const q = JSON.parse(localStorage.getItem(QUOTA_STORAGE) || "null");
+    const q = store.getJSON(QUOTA_STORAGE, null);
     return q && q.day === pacificDay() ? q : { day: pacificDay(), count: 0 };
   } catch (e) { return { day: pacificDay(), count: 0 }; }
 }
 function trackGeminiRequests(n) {
   const q = geminiQuota();
   q.count += n;
-  localStorage.setItem(QUOTA_STORAGE, JSON.stringify(q));
+  store.set(QUOTA_STORAGE, JSON.stringify(q));
   return q;
 }
 function quotaLine() {
   const q = geminiQuota();
-  return `📊 <b>${q.count}</b> of ~${MEASURED_RPD} free Gemini requests used today (${liveCallsPerPlan} per live plan) — resets midnight Pacific. <a href="https://aistudio.google.com/rate-limit" target="_blank" rel="noopener">AI Studio rate limits ↗</a>`;
+  return `<span aria-hidden="true">📊</span> <b>${q.count}</b> of ~${MEASURED_RPD} free Gemini requests used today (${liveCallsPerPlan} per live plan) — resets midnight Pacific. <a href="https://aistudio.google.com/rate-limit" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">AI Studio rate limits ↗</a>`;
 }
 const liveCallsPerPlan = 3; // Mastermind + Workhorse + Devil's Advocate each make one live call
 
 // Restore a previously saved key + wire the key row
 (function initGeminiKey() {
-  const saved = localStorage.getItem(KEY_STORAGE);
+  const saved = store.get(KEY_STORAGE);
   if (saved) $("geminiKey").value = saved;
   $("geminiKey").addEventListener("input", (e) => {
     const v = e.target.value.trim();
-    if (v) localStorage.setItem(KEY_STORAGE, v);
-    else localStorage.removeItem(KEY_STORAGE);
+    if (v) store.set(KEY_STORAGE, v);
+    else store.remove(KEY_STORAGE);
     localConfig = {}; // a manually entered key overrides the local config file
     updateKeyStatus();
   });
   $("clearKeyBtn").addEventListener("click", () => {
-    localStorage.removeItem(KEY_STORAGE);
+    store.remove(KEY_STORAGE);
     $("geminiKey").value = "";
     showToast("🔒 Gemini key removed from this browser");
     updateKeyStatus();
@@ -114,14 +134,14 @@ function updateKeyStatus() {
     $("geminiKeyRow").querySelector(".field").appendChild(el);
   }
   if (getGeminiKey()) {
-    const fromFile = !($("geminiKey").value.trim() || localStorage.getItem(KEY_STORAGE));
+    const fromFile = !($("geminiKey").value.trim() || store.get(KEY_STORAGE));
     el.textContent = fromFile
       ? "✅ Active key auto-loaded from js/config.local.json (gitignored — not in the repo)."
       : "✅ Key active — stored only in this browser (localStorage).";
-    el.style.color = "var(--success)";
+    el.style.color = "var(--success-ink)";
   } else {
     el.textContent = "No key set — Gemini mode will fall back to Demo Mode with a clear label.";
-    el.style.color = "var(--warning)";
+    el.style.color = "var(--warning-ink)";
   }
 }
 // re-check once the local config fetch settles
@@ -181,13 +201,58 @@ function renderPlannerBanner() {
   }
 }
 
-/* ---------- View switching ---------- */
-function showView(name) {
-  $("homeView").hidden = name !== "home";
-  $("plannerView").hidden = name !== "planner";
-  $("dashboardView").hidden = name !== "dashboard";
-  window.scrollTo({ top: 0, behavior: "smooth" });
+/* ---------- Busy state ---------- */
+function setBusy(on) {
+  const views = ["plannerView", "dashboardView"];
+  views.forEach((v) => { const el = $(v); if (el) el.setAttribute("aria-busy", on ? "true" : "false"); });
+  const btn = $("generateBtn");
+  if (btn) { btn.disabled = !!on; btn.setAttribute("aria-disabled", on ? "true" : "false"); }
 }
+
+/* ---------- Screen-reader announcements ----------
+   Visual state changes (agent cards, banners, toasts) mean nothing to a
+   screen reader. One polite live region mirrors them in words. */
+function announce(message) {
+  const region = $("liveStatus");
+  if (!region) return;
+  // decorations are visual only — a screen reader should not say "robot face"
+  const text = String(message)
+    .replace(/<[^>]*>/g, " ")
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}\u{200B}]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  // identical text is not re-announced by some ATs, so alternate a zero-width space
+  region.textContent = text === region.textContent ? text + "\u200B" : text;
+}
+
+/* ---------- View switching ---------- */
+const VIEW_LABELS = { home: "Home", planner: "Event details form", dashboard: "Plan dashboard" };
+function showView(name, opts = {}) {
+  const visible = $(name + "View");
+  ["home", "planner", "dashboard"].forEach((v) => {
+    const el = $(v + "View");
+    el.hidden = el !== visible;
+    // ids stay stable (other code + tests query them); the skip link is
+    // re-pointed at whichever <main> is on screen instead.
+    el.tabIndex = el === visible ? -1 : 0;
+  });
+  const skip = document.querySelector(".skip-link");
+  if (skip) skip.setAttribute("href", "#" + name + "View");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (opts.focus !== false && visible) {
+    visible.focus({ preventScroll: true });
+    announce(VIEW_LABELS[name] + " shown.");
+  }
+}
+// The skip link both jumps and moves focus (a bare href on a tabindex="-1"
+// element does not always focus in every browser).
+document.querySelectorAll(".skip-link").forEach((link) => {
+  link.addEventListener("click", () => {
+    const target = document.querySelector("main:not([hidden])");
+    if (target) { target.focus(); announce("Moved to main content."); }
+  });
+});
+
 document.querySelectorAll("[data-nav]").forEach((el) => {
   el.addEventListener("click", (e) => {
     e.preventDefault();
@@ -224,19 +289,26 @@ function setStatus(agent, state, message) {
   const progress = { waiting: "0%", working: "55%", reviewing: "75%", approved: "100%", issue: "40%" };
   statusEl.textContent = labels[state] || state;
   statusEl.className = "status " + state;
+  // the status word is also carried by colour, so name the agent + state in text
+  cardEl.setAttribute("aria-label", `${agent} agent — ${labels[state] || state}`);
   cardEl.classList.toggle("active", state === "working" || state === "reviewing");
   cardEl.classList.toggle("done", state === "approved");
-  if (progressEl) progressEl.style.width = progress[state] || "0%";
+  if (progressEl) {
+    progressEl.style.width = progress[state] || "0%";
+    const wrap = progressEl.closest("[role='progressbar']") || progressEl.parentElement;
+    if (wrap && wrap.getAttribute("role") === "progressbar") wrap.setAttribute("aria-valuenow", String(parseInt(progress[state] || "0%", 10)));
+  }
   if (message) msgEl.textContent = message;
 }
 
 function log(agent, html) {
+  announce(String(html).replace(/<[^>]*>/g, ""));
   const box = $("agentLog");
   const empty = box.querySelector(".log-empty");
   if (empty) empty.remove();
   const div = document.createElement("div");
   div.className = "log-entry " + agent;
-  const names = { mastermind: "🧠 Mastermind", workhorse: "🛠️ Workhorse", devil: "😈 Devil's Advocate", system: "⚙️ System" };
+  const names = { mastermind: `<span aria-hidden="true">🧠</span> Mastermind`, workhorse: `<span aria-hidden="true">🛠️</span> Workhorse`, devil: `<span aria-hidden="true">😈</span> Devil's Advocate`, system: `<span aria-hidden="true">⚙️</span> System` };
   // html callers embed <b> tags deliberately; raw user/model data must come pre-escaped with esc()
   div.innerHTML = `<strong>${names[agent] || agent}:</strong> ${html}`;
   box.appendChild(div);
@@ -244,6 +316,7 @@ function log(agent, html) {
 }
 
 function showToast(text) {
+  announce(text);
   const t = $("toast");
   t.textContent = text;
   t.hidden = false;
@@ -269,23 +342,39 @@ function readForm() {
   if (!Number.isFinite(data.budget) || data.budget < 1000) errors.push("Budget must be a number of at least ₹1,000.");
   else if (data.budget > 100000000) errors.push("Budget looks unrealistic (max ₹10 crore).");
   if (!Number.isFinite(data.guests) || data.guests < 10 || data.guests > 10000) errors.push("Guests must be between 10 and 10,000.");
-  // visible field markers
-  $("eventName").classList.toggle("invalid", !data.eventName);
-  $("eventLocation").classList.toggle("invalid", !data.location);
-  $("eventDate").classList.toggle("invalid", !data.date || data.date < new Date().toISOString().split("T")[0]);
-  $("budget").classList.toggle("invalid", !Number.isFinite(data.budget) || data.budget < 1000);
-  $("guests").classList.toggle("invalid", !Number.isFinite(data.guests) || data.guests < 10 || data.guests > 10000);
-  return { data, errors };
+  /* Field markers: class for the eyes, aria-invalid for assistive tech,
+     and a problem list keyed by field so the summary can focus each one. */
+  const problems = [];
+  function mark(id, isBad, message) {
+    const el = $(id);
+    if (!el) return;
+    el.classList.toggle("invalid", isBad);
+    if (isBad) el.setAttribute("aria-invalid", "true"); else el.removeAttribute("aria-invalid");
+    if (isBad) problems.push({ id, label: el.closest("label")?.querySelector("span")?.textContent?.replace(/\s*\*\s*$/, "") || id, message });
+  }
+  mark("eventName", !data.eventName, "Enter an event name.");
+  mark("eventLocation", !data.location, "Enter the event location.");
+  mark("eventDate", !data.date || data.date < new Date().toISOString().split("T")[0], data.date ? "That date is in the past — choose a future date." : "Pick an event date.");
+  mark("budget", !Number.isFinite(data.budget) || data.budget < 1000 || data.budget > 100000000, "Budget must be a number of at least ₹1,000 (and no more than ₹10 crore).");
+  mark("guests", !Number.isFinite(data.guests) || data.guests < 10 || data.guests > 10000, "Guests must be between 10 and 10,000.");
+  return { data, errors, problems };
 }
 
 /* ---------- Main workflow ---------- */
 $("eventForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const { data, errors } = readForm();
+  const { data, errors, problems } = readForm();
   const errBox = $("formError");
   if (errors.length) {
-    errBox.textContent = "⚠️ " + errors.join(" ");
+    // role="alert" region: a sentence for the announcement, a list for the eyes,
+    // and one button per problem that moves focus to the offending field.
+    errBox.innerHTML = `<strong>${problems.length} field${problems.length === 1 ? "" : "s"} need attention</strong><ul>${
+      problems.map((pr) => `<li><button type="button" data-focus="${pr.id}">${esc(pr.message)}</button></li>`).join("")
+    }</ul>`;
     errBox.hidden = false;
+    announce(errBox.textContent);
+    const first = $(problems[0] && problems[0].id);
+    if (first) first.focus({ preventScroll: false });
     return;
   }
   errBox.hidden = true;
@@ -395,6 +484,31 @@ function renderSteps(plan) {
 }
 
 async function runWorkflow(eventData) {
+  /* If anything escapes (an unexpected AI shape, a DOM gap, a browser quirk)
+     the page must not stay frozen with a disabled button forever. */
+  try {
+    await runWorkflowSteps(eventData);
+  } catch (err) {
+    const box = $("formError");
+    if (box) {
+      box.innerHTML = `<strong>Something interrupted the agents</strong><ul><li>${esc(err && err.message ? err.message : String(err))}</li></ul>`;
+      box.hidden = false;
+      announce("The plan could not be completed: " + (err && err.message ? err.message : "unknown error"));
+    }
+    resetWorkflowControls();
+    throw err;
+  }
+}
+
+function resetWorkflowControls() {
+  const btn = $("generateBtn");
+  workflowBusy = false;
+  if (btn) { btn.disabled = false; btn.querySelector(".btn-spinner").hidden = true; btn.querySelector(".btn-label").textContent = "Generate Event Plan →"; }
+  const sk = $("skeletonBox"); if (sk) sk.hidden = true;
+  setBusy(false);
+}
+
+async function runWorkflowSteps(eventData) {
   const btn = $("generateBtn");
   const mode = getAiMode();
   if (mode === "gemini" && !getGeminiKey()) {
@@ -409,8 +523,9 @@ async function runWorkflow(eventData) {
   workflowBusy = true;
   btn.disabled = true;
   btn.querySelector(".btn-spinner").hidden = false;
-  btn.querySelector(".btn-label").textContent = mode === "demo" ? "Agents are working…" : "🌐 All 3 agents are calling the live AI…";
+  btn.querySelector(".btn-label").textContent = mode === "demo" ? "Agents are working…" : "All 3 agents are calling the live AI…";
   $("skeletonBox").hidden = false;
+  setBusy(true);
   $("agentLog").innerHTML = "";
   $("stepsBox").hidden = true;
   ["mastermind", "workhorse", "devil"].forEach((a) => setStatus(a, "waiting", "Ready when you are."));
@@ -509,13 +624,15 @@ async function runWorkflow(eventData) {
   $("skeletonBox").hidden = true;
 
   renderDashboard(plan, report, revisionLog);
+  flushPlanState();   // never leave the just-generated plan only in a timer
   showView("dashboard");
   showToast("✅ Your checked plan is ready!");
 
   btn.disabled = false;
   btn.querySelector(".btn-spinner").hidden = true;
-  btn.querySelector(".btn-label").textContent = "✦ Generate Event Plan →";
+  btn.querySelector(".btn-label").textContent = "Generate Event Plan →";
   workflowBusy = false;
+  setBusy(false);
 }
 
 /* ---------- Dashboard rendering ---------- */
@@ -523,15 +640,22 @@ async function runWorkflow(eventData) {
 /* Persist the last generated plan so a refresh (edge case 10) never loses
    work. Stored locally in the browser only. */
 const STATE_STORAGE = "planora.lastPlan";
+/* The plan is written synchronously on purpose. A debounce was tried and
+   rejected: an edit made just before a refresh must survive, and the payload
+   is a few KB written only on user actions, so batching buys nothing. */
 function savePlanState() {
   if (!currentPlan || !currentReport) return;
-  try {
-    localStorage.setItem(STATE_STORAGE, JSON.stringify({ v: 1, plan: currentPlan, report: currentReport, revisionLog: lastRevisionLog }));
-  } catch (e) { /* quota/full privacy mode — degrade silently */ }
+  const ok = store.set(STATE_STORAGE, JSON.stringify({ v: 1, plan: currentPlan, report: currentReport, revisionLog: lastRevisionLog }));
+  if (!ok && !storageWarned) {
+    storageWarned = true;
+    log("system", "⚠️ This browser is blocking local storage — your plan will not survive a refresh.");
+    announce("Local storage is unavailable; this plan will not survive a page refresh.");
+  }
 }
+function flushPlanState() { savePlanState(); }
 function restorePlanState() {
   try {
-    const raw = localStorage.getItem(STATE_STORAGE);
+    const raw = store.get(STATE_STORAGE);
     if (!raw) return false;
     const st = JSON.parse(raw);
     if (!st || st.v !== 1 || !st.plan || !Array.isArray(st.plan.schedule) || !st.plan.budget || !st.plan.checklist) return false;
@@ -579,30 +703,59 @@ function renderDashboard(plan, report, revisionLog) {
   savePlanState();
 }
 
+/* ---------- Schedule title editing ----------
+   Delegated to the timeline container once: no listener is rebuilt per render,
+   and pasted rich text is flattened to plain text before it can reach a plan. */
+let scheduleEditingWired = false;
 function attachScheduleEditing() {
-  document.querySelectorAll("#scheduleList strong[contenteditable]").forEach((el) => {
-    el.addEventListener("blur", () => {
-      const idx = (parseInt(el.dataset.order, 10) || 0) - 1;
-      const item = currentPlan && currentPlan.schedule[idx];
-      if (!item) return;
-      const next = el.textContent.trim().slice(0, 80);
-      if (!next || next === item.title) { renderSchedule(currentPlan.schedule); return; }
-      item.title = next;
-      // edits must flow through the real quality gate again
-      currentReport = AgentTrio.DevilsAdvocate.checkPlan(currentPlan, currentPlan.eventData);
-      renderSchedule(currentPlan.schedule);
-      renderQuality(currentReport, lastRevisionLog);
-      savePlanState();
-      showToast("✏️ Activity renamed — checks re-ran");
-    });
-    el.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); el.blur(); } });
+  if (scheduleEditingWired) return;
+  scheduleEditingWired = true;
+  const list = $("scheduleList");
+
+  /* focusout bubbles; blur does not — so blur is caught in the capture phase.
+     Covering both keeps a rename committed in every browser (and in jsdom). */
+  const commit = (e) => {
+    const el = e.target && e.target.closest ? e.target.closest("strong[contenteditable]") : null;
+    if (el) commitScheduleEdit(el);
+  };
+  list.addEventListener("focusout", commit);
+  list.addEventListener("blur", commit, true);
+  list.addEventListener("keydown", (e) => {
+    const el = e.target.closest("strong[contenteditable]");
+    if (el && e.key === "Enter") { e.preventDefault(); el.blur(); }
+    if (el && e.key === "Escape") { el.blur(); }            // cancel without saving
+  });
+  list.addEventListener("paste", (e) => {
+    if (!e.target.closest("strong[contenteditable]")) return;
+    e.preventDefault();
+    const text = ((e.clipboardData || window.clipboardData).getData("text/plain") || "").slice(0, 80);
+    document.execCommand("insertText", false, text);
   });
 }
+
+/* A rename is a real change: it re-runs the deterministic checks, exactly like
+   a budget edit, so the Devil's Advocate never reports a stale plan. */
+function commitScheduleEdit(el) {
+  const idx = clampInt(Number(el.dataset.order) - 1, 0, (currentPlan ? currentPlan.schedule.length : 1) - 1);
+  const item = currentPlan && currentPlan.schedule[idx];
+  if (!item) return;
+  // textContent only — never innerHTML — so markup can never enter the plan
+  const next = (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!next || next === item.title) { renderSchedule(currentPlan.schedule); return; }
+  item.title = next;
+  currentReport = AgentTrio.DevilsAdvocate.checkPlan(currentPlan, currentPlan.eventData);
+  renderSchedule(currentPlan.schedule);
+  renderQuality(currentReport, lastRevisionLog);
+  savePlanState();
+  showToast(`<span aria-hidden="true">✏️</span> Activity renamed — checks re-ran`);
+  announce(`Activity renamed to ${next}. ${currentReport.issues.length} issue(s) in the re-check.`);
+}
+
 
 function renderSchedule(schedule) {
   const overlaps = schedule.filter((s) => s.overlap);
   $("overlapAlert").innerHTML = overlaps.length
-    ? `<div class="alert-box error">🚨 <strong>${overlaps.length} overlapping activit${overlaps.length > 1 ? "ies" : "y"}</strong> detected — fix the schedule before the event.</div>`
+    ? `<div class="alert-box error"><span aria-hidden="true">🚨</span> <strong>${overlaps.length} overlapping activit${overlaps.length > 1 ? "ies" : "y"}</strong> detected — fix the schedule before the event.</div>`
     : "";
   $("scheduleList").innerHTML = schedule.map((s) => `
     <div class="timeline-item ${s.overlap ? "overlap" : ""}">
@@ -626,17 +779,17 @@ function renderBudget(budget) {
   const exceeds = sum > budget.total;
 
   $("budgetAlert").innerHTML = exceeds
-    ? `<div class="alert-box error">🚨 <strong>Budget exceeded!</strong> Estimated ${AgentTrio.formatINR(sum)} exceeds your ${AgentTrio.formatINR(budget.total)} by ${AgentTrio.formatINR(sum - budget.total)}. Edit amounts below to fit.</div>`
+    ? `<div class="alert-box error"><span aria-hidden="true">🚨</span> <strong>Budget exceeded!</strong> Estimated ${AgentTrio.formatINR(sum)} exceeds your ${AgentTrio.formatINR(budget.total)} by ${AgentTrio.formatINR(sum - budget.total)}. Edit amounts below to fit.</div>`
     : remaining > 0
-    ? `<div class="alert-box warning">ℹ️ You have <strong>${AgentTrio.formatINR(remaining)}</strong> unallocated. Edit any amount below to use it.</div>`
+    ? `<div class="alert-box warning"><span aria-hidden="true">ℹ️</span> You have <strong>${AgentTrio.formatINR(remaining)}</strong> unallocated. Edit any amount below to use it.</div>`
     : "";
 
   $("budgetTable").innerHTML = budget.categories.map((c, i) => `
     <div class="budget-row">
       <span class="cat-name"><span class="dot" style="background:${DONUT_COLORS[i % DONUT_COLORS.length]}"></span>${esc(c.name)}</span>
-      <input type="number" min="0" step="100" value="${c.amount}" data-cat="${i}" aria-label="${esc(c.name)} amount" />
-      <span class="pct">${c.percent}%</span>
-      <div class="budget-progress"><div style="width:${c.percent}%;background:${DONUT_COLORS[i % DONUT_COLORS.length]}"></div></div>
+      <input type="number" min="0" step="100" value="${num(c.amount, 0)}" data-cat="${clampInt(i, 0, 99)}" aria-label="${esc(c.name)} amount" />
+      <span class="pct">${pct(c.percent)}%</span>
+      <div class="budget-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct(c.percent)}" aria-label="${esc(c.name)} share of budget"><div style="width:${pct(c.percent)}%;background:${DONUT_COLORS[i % DONUT_COLORS.length]}"></div></div>
     </div>`).join("");
 
   $("budgetSummary").innerHTML = `
@@ -648,23 +801,32 @@ function renderBudget(budget) {
   drawDonut(budget.categories, sum);
   $("donutTotal").textContent = AgentTrio.formatINR(sum);
 
-  // Editable amounts → re-validate live
-  document.querySelectorAll("#budgetTable input").forEach((input) => {
-    input.addEventListener("change", () => {
-      const idx = parseInt(input.dataset.cat, 10);
-      const newAmount = Math.max(0, parseInt(input.value, 10) || 0);
-      currentPlan.budget.categories[idx].amount = newAmount;
-      const newSum = currentPlan.budget.categories.reduce((s, c) => s + c.amount, 0);
-      currentPlan.budget.categories[idx].percent = Math.round((newAmount / newSum) * 100);
-      const fresh = AgentTrio.DevilsAdvocate.checkPlan(currentPlan, currentPlan.eventData);
-      currentReport = fresh;
-      renderBudget(currentPlan.budget);
-      renderSchedule(currentPlan.schedule); // overlap flags & plan totals refresh too
-      renderQuality(fresh, lastRevisionLog);
-      savePlanState();
-      showToast(fresh.issues.length ? "💰 Budget updated — issues found, see Risk Analysis" : "💰 Budget updated — checks re-ran, all good.");
+  // Editable amounts → re-validate live (one delegated listener for the table)
+  if (!$("budgetTable").dataset.wired) {
+    $("budgetTable").dataset.wired = "1";
+    $("budgetTable").addEventListener("change", (e) => {
+      const input = e.target.closest("input[data-cat]");
+      if (!input || !currentPlan) return;
+      applyBudgetEdit(input);
     });
-  });
+  }
+}
+
+function applyBudgetEdit(input) {
+  const idx = clampInt(input.dataset.cat, 0, currentPlan.budget.categories.length - 1);
+  const newAmount = Math.max(0, num(input.value, 0));
+  currentPlan.budget.categories[idx].amount = newAmount;
+  const newSum = currentPlan.budget.categories.reduce((t, c) => t + c.amount, 0);
+  // every row re-percentaged, and an all-zero budget can never divide by zero
+  currentPlan.budget.categories.forEach((c) => { c.percent = newSum ? Math.round((c.amount / newSum) * 100) : 0; });
+  const fresh = AgentTrio.DevilsAdvocate.checkPlan(currentPlan, currentPlan.eventData);
+  currentReport = fresh;
+  renderBudget(currentPlan.budget);
+  renderSchedule(currentPlan.schedule); // overlap flags & plan totals refresh too
+  renderQuality(fresh, lastRevisionLog);
+  savePlanState();
+  showToast(fresh.issues.length ? `<span aria-hidden="true">💰</span> Budget updated — issues found, see Risk Analysis` : `<span aria-hidden="true">💰</span> Budget updated — checks re-ran, all good.`);
+  announce(fresh.issues.length ? `Budget change re-ran the checks: ${fresh.issues.length} issue(s) found.` : "Budget change re-ran the checks: all clear.");
 }
 
 function drawDonut(categories, total) {
@@ -677,12 +839,22 @@ function drawDonut(categories, total) {
     const frac = total ? c.amount / total : 0;
     const dash = frac * C;
     html += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${DONUT_COLORS[i % DONUT_COLORS.length]}"
-      stroke-width="${stroke}" stroke-dasharray="${dash} ${C - dash}" stroke-dashoffset="${-offset}"
+      stroke-width="${stroke}" stroke-dasharray="${Math.max(0, dash).toFixed(2)} ${Math.max(0, C - dash).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}"
       transform="rotate(-90 ${cx} ${cy})"><title>${esc(c.name)}: ${AgentTrio.formatINR(c.amount)}</title></circle>`;
     offset += dash;
   });
   svg.innerHTML = html;
+  // A donut is unreadable without words: describe the same data as text.
+  const spoken = categories
+    .filter((c) => pct(c.percent) > 0)
+    .map((c) => `${c.name} ${pct(c.percent).toFixed(0)}%`)
+    .join(", ");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `Budget by category, total ${AgentTrio.formatINR(total)}: ${spoken || "no allocation yet"}. The same figures are listed in the table beside this chart.`);
 }
+
+/* Class names are whitelisted, never interpolated from data. */
+const PRIO_CLASSES = ["high", "medium", "low"];
 
 function renderChecklist(checklist) {
   const eventDate = new Date(currentPlan.eventData.date + "T00:00:00");
@@ -697,7 +869,7 @@ function renderChecklist(checklist) {
           <input type="checkbox" data-gidx="${gidx}" data-idx="${idx}" ${item.done ? "checked" : ""} />
           <span class="task-name">${esc(item.task)}</span>
           <span class="check-meta">
-            <span class="priority ${item.priority}">${item.priority}</span>
+            <span class="priority ${PRIO_CLASSES.includes(item.priority) ? item.priority : "medium"}">${esc(item.priority)}</span>
             <span class="check-tag">📅 ${dStr}</span>
             <span class="check-tag">👥 ${esc(item.assigned)}</span>
           </span>
@@ -705,34 +877,41 @@ function renderChecklist(checklist) {
       }).join("")}
     </div>`).join("");
 
-  const boxes = document.querySelectorAll("#checklistGroups input[type=checkbox]");
   function updateProgress() {
+    const all = document.querySelectorAll("#checklistGroups input[type=checkbox]");
     const checked = document.querySelectorAll("#checklistGroups input:checked").length;
-    const pct = boxes.length ? Math.round((checked / boxes.length) * 100) : 0;
-    $("checkProgress").style.width = pct + "%";
-    $("checkProgressText").textContent = `${pct}% done (${checked}/${boxes.length})`;
-    boxes.forEach((b) => b.closest(".check-item").classList.toggle("done", b.checked));
+    // NB: no local named `pct` here — it would shadow the AgentTrio.pct helper
+    const share = pct(all.length ? (checked / all.length) * 100 : 0);
+    $("checkProgress").style.width = share + "%";
+    const bar = $("checkProgressbar");
+    if (bar) bar.setAttribute("aria-valuenow", String(Math.round(share)));
+    $("checkProgressText").textContent = `${Math.round(share)}% done (${checked}/${all.length})`;
+    announce(`${Math.round(share)} percent of tasks complete, ${checked} of ${all.length}.`);
+    all.forEach((b) => b.closest(".check-item").classList.toggle("done", b.checked));
   }
-  boxes.forEach((b) => b.addEventListener("change", () => {
-    // persist completion into the plan itself (survives re-renders + refresh)
-    if (currentPlan) {
-      const g = currentPlan.checklist[parseInt(b.dataset.gidx, 10)];
-      const item = g && g.items[parseInt(b.dataset.idx, 10)];
-      if (item) { item.done = b.checked; savePlanState(); }
-    }
-    updateProgress();
-  }));
+  // delegated: survives every re-render, and no listener is ever attached twice
+  if (!$("checklistGroups").dataset.wired) {
+    $("checklistGroups").dataset.wired = "1";
+    $("checklistGroups").addEventListener("change", (e) => {
+      const box = e.target.closest("input[type=checkbox][data-gidx]");
+      if (!box || !currentPlan) return;
+      const g = currentPlan.checklist[clampInt(box.dataset.gidx, 0, currentPlan.checklist.length - 1)];
+      const item = g && g.items[clampInt(box.dataset.idx, 0, g.items.length - 1)];
+      if (item) { item.done = box.checked; savePlanState(); }
+      updateProgress();
+    });
+  }
   updateProgress();
 }
 
 function renderQuality(report, revisionLog) {
   const all = [...report.issues, ...report.warnings];
   if (all.length === 0) {
-    $("riskReport").innerHTML = `<div class="risk-item ok"><strong>✅ All checks passed!</strong> Budget, schedule, checklist, capacity and requirements were all verified. This plan is ready to use.</div>`;
+    $("riskReport").innerHTML = `<div class="risk-item ok"><strong><span class="ico" aria-hidden="true">✅</span> All checks passed!</strong> Budget, schedule, checklist, capacity and requirements were all verified. This plan is ready to use.</div>`;
   } else {
     $("riskReport").innerHTML = all.map((r) => `
       <div class="risk-item ${r.level === "error" ? "error" : "warning"}">
-        <strong>${r.level === "error" ? "🚨" : "⚠️"} ${esc(r.title)}</strong>
+        <strong><span class="ico" aria-hidden="true">${r.level === "error" ? "🚨" : "⚠️"}</span> ${esc(r.title)}</strong>
         <div>${esc(r.detail)}</div>
         ${r.fix ? `<span class="fix">${esc(r.fix)}</span>` : ""}
       </div>`).join("") +
@@ -745,7 +924,7 @@ function renderQuality(report, revisionLog) {
   if (adv) {
     if (report.liveFindings && report.liveFindings.length > 0) {
       adv.hidden = false;
-      adv.innerHTML = `<h4>🤖 Live AI second opinion — advisory (not deterministic checks)</h4>` +
+      adv.innerHTML = `<h4><span class="ico" aria-hidden="true">🤖</span> Live AI second opinion — advisory (not deterministic checks)</h4>` +
         report.liveFindings.map((f) => `
         <div class="risk-item warning">
           <strong>⚠️ ${esc(f.title)}</strong>
@@ -755,10 +934,10 @@ function renderQuality(report, revisionLog) {
         `<p class="advisory-note">Audited by ${esc(report.liveModel)}. These are extra opinions from the live model — the deterministic checks above remain the actual quality gate.</p>`;
     } else if (report.liveFindings && report.liveFindings.length === 0) {
       adv.hidden = false;
-      adv.innerHTML = `<h4>🤖 Live AI second opinion</h4><div class="risk-item ok"><strong>No additional risks found</strong> by ${esc(report.liveModel)} beyond the deterministic checks.</div>`;
+      adv.innerHTML = `<h4><span class="ico" aria-hidden="true">🤖</span> Live AI second opinion</h4><div class="risk-item ok"><strong>No additional risks found</strong> by ${esc(report.liveModel)} beyond the deterministic checks.</div>`;
     } else if (report.liveError) {
       adv.hidden = false;
-      adv.innerHTML = `<h4>🤖 Live AI second opinion</h4><div class="risk-item warning"><strong>Live audit unavailable</strong> (${esc(report.liveError)}). This report is based on deterministic checks only — which always ran.</div>`;
+      adv.innerHTML = `<h4><span class="ico" aria-hidden="true">🤖</span> Live AI second opinion</h4><div class="risk-item warning"><strong>Live audit unavailable</strong> (${esc(report.liveError)}). This report is based on deterministic checks only — which always ran.</div>`;
     } else {
       adv.hidden = true;
       adv.innerHTML = "";
@@ -780,31 +959,62 @@ function renderQuality(report, revisionLog) {
   }
 
   $("revisionLog").innerHTML = revisionLog.length
-    ? `<h4>🔄 Revision History</h4><ul>${revisionLog.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`
-    : `<h4>🔄 Revision History</h4><p style="color:var(--body)">No revisions needed — the first draft passed all checks.</p>`;
+    ? `<h4><span class="ico" aria-hidden="true">🔄</span> Revision History</h4><ul>${revisionLog.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>`
+    : `<h4><span class="ico" aria-hidden="true">🔄</span> Revision History</h4><p style="color:var(--body)">No revisions needed — the first draft passed all checks.</p>`;
 }
 
-/* ---------- Sidebar tab switching ---------- */
+/* ---------- Sidebar tab switching ----------
+   A real tablist: exactly one tab is aria-selected, unselected tabs leave the
+   Tab order (tabindex="-1"), and Arrow/Home/End move between them — the
+   pattern screen-reader users expect from role="tablist". */
 const PANELS = ["overview", "schedule", "budget", "checklist", "quality"];
-document.querySelectorAll(".side-item").forEach((item) => {
-  item.addEventListener("click", () => {
-    document.querySelectorAll(".side-item").forEach((t) => t.classList.remove("active"));
-    item.classList.add("active");
-    PANELS.forEach((name) => {
-      const panel = $("panel-" + name);
-      if (panel) panel.hidden = name !== item.dataset.tab;
-    });
+
+function setTab(name, { focus = false } = {}) {
+  if (!PANELS.includes(name)) name = "overview";
+  PANELS.forEach((n) => {
+    const tab = $("tab-" + n);
+    const panel = $("panel-" + n);
+    const selected = n === name;
+    if (tab) {
+      tab.classList.toggle("active", selected);
+      tab.setAttribute("aria-selected", selected ? "true" : "false");
+      tab.tabIndex = selected ? 0 : -1;
+    }
+    if (panel) panel.hidden = !selected;
   });
-});
+  if (focus) { const tab = $("tab-" + name); if (tab) tab.focus(); }
+  return name;
+}
+
+const tabsBar = $("dashTabs");
+if (tabsBar) {
+  // one listener for the whole tablist instead of one per button
+  tabsBar.addEventListener("click", (e) => {
+    const item = e.target.closest(".side-item");
+    if (item) setTab(item.dataset.tab);
+  });
+  tabsBar.addEventListener("keydown", (e) => {
+    const keys = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+    const current = document.activeElement;
+    if (!current || !current.classList.contains("side-item")) return;
+    let idx = PANELS.indexOf(current.dataset.tab);
+    if (e.key === "Home") { idx = 0; }
+    else if (e.key === "End") { idx = PANELS.length - 1; }
+    else if (keys[e.key]) { idx = (idx + keys[e.key] + PANELS.length) % PANELS.length; }
+    else return;
+    e.preventDefault();
+    setTab(PANELS[idx], { focus: true });
+  });
+}
 
 // When a fresh plan is rendered, return the sidebar to Overview
-function resetToOverview() {
-  document.querySelectorAll(".side-item").forEach((t) => t.classList.toggle("active", t.dataset.tab === "overview"));
-  PANELS.forEach((name) => {
-    const panel = $("panel-" + name);
-    if (panel) panel.hidden = name !== "overview";
-  });
-}
+function resetToOverview() { setTab("overview"); }
+
+/* Error-summary buttons jump to the field they describe. */
+$("formError").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-focus]");
+  if (btn) { const el = $(btn.dataset.focus); if (el) el.focus(); }
+});
 
 /* ---------- Dashboard actions ---------- */
 const regenBtn = $("regenerateBtn");
@@ -846,7 +1056,7 @@ function renderSourceBanner(plan) {
     const perAgent = `🧠 ${lc.mastermind ? "live ✓" : "local"} · 🛠️ ${lc.workhorse ? "live ✓" : "local"} · 😈 ${lc.devil ? "live audit ✓" : "checks only"}`;
     const quota = plan.source === "live-gemini" ? `<br><span style="font-weight:400">${quotaLine()}</span>` : "";
     dash.className = "demo-banner live";
-    dash.innerHTML = `<strong>🌐 Live AI Mode — all 3 agents</strong> — Generated by ${who}, called from your browser. Agent sources: ${perAgent}. The Devil's Advocate deterministic checks <b>actually ran locally</b> on the result.${quota}`;
+    dash.innerHTML = `<strong>🌐 Live AI Mode — all 3 agents</strong> — Generated by ${who}, called from your browser${stats}. Agent sources: ${perAgent}. The Devil's Advocate deterministic checks <b>actually ran locally</b> on the result.${quota}`;
   } else if (plan.source === "demo-fallback") {
     dash.className = "demo-banner warn";
     const quota = plan.fallbackMode === "gemini" ? `<br><span style="font-weight:400">${quotaLine()}</span>` : "";
@@ -920,8 +1130,14 @@ Generated by Planora — The Agent Trio (Demo Mode, sample-generated locally)`;
 
 /* ---------- Boot: restore last plan & guard mid-work refresh ---------- */
 window.addEventListener("beforeunload", (e) => {
+  // The debounced write must land before the page goes away, otherwise an edit
+  // made within 250ms of a refresh is silently lost (refresh-during-planning).
+  flushPlanState();
   if (workflowBusy) { e.preventDefault(); e.returnValue = ""; }
 });
+// pagehide covers mobile bfcache eviction, where beforeunload never fires
+window.addEventListener("pagehide", flushPlanState);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushPlanState(); });
 (function bootRestore() {
   try {
     if (restorePlanState()) showToast("📂 Last plan restored after refresh — open the Dashboard to review");

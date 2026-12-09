@@ -51,22 +51,30 @@ never presented as a live-model result.
 
 ```
 Promot-war/
-├── index.html          ← Landing page + planner + dashboard (3 views)
+├── index.html          ← Landing page + planner + dashboard (3 views), CSP, ARIA wiring
 ├── css/
-│   └── style.css       ← Premium SaaS styles (Inter font, #6955E8 palette)
+│   └── style.css       ← Premium SaaS styles (Inter, #6955E8, AA-verified tokens, focus/skip-link/sr-only)
 ├── js/
-│   ├── agents.js       ← The 3 agents' brain (Mastermind, Workhorse, Devil's Advocate)
-│   ├── ai.js           ← LiveAI connector (Pollinations free API + Google Gemini, keyless & BYO-key)
-│   └── app.js          ← UI logic (views, workflow animation, donut chart, editing, export)
+│   ├── agents.js       ← The 3 agents' brain + shared esc()/num()/pct()/clampInt() helpers
+│   ├── ai.js           ← LiveAI connector (Pollinations keyless + Gemini BYO key via header)
+│   └── app.js          ← UI logic (views, workflow, live announcements, editing, export)
+├── scripts/
+│   └── screenshot.js   ← 16:9 capture of the real page (uses your installed Chrome)
+├── tests/
+│   └── judges-acceptance.test.js  ← 99 DOM tests incl. SEC1–21 and A11Y1–33
+├── eslint.config.mjs   ← dev-only lint rules (0 problems today)
+├── package.json        ← dev-only: jsdom + eslint. Runtime dependencies: none
+├── vercel.json         ← zero-config static deploy + security response headers
+├── JUDGES_REPORT.md    ← 5-judge evaluation (86/100) + post-report hardening log
 └── README.md           ← This file
 ```
 
 **Why this structure?** Simple and maintainable:
-- `tests/judges-acceptance.test.js` = 43 end-to-end DOM tests (run: `npm i jsdom && node tests/judges-acceptance.test.js`)
-- `JUDGES_REPORT.md` = full 5-judge evaluation: 10 bugs found & fixed, 86/100
+- `tests/judges-acceptance.test.js` = 99 end-to-end DOM tests (`npm install && npm test`)
+- `JUDGES_REPORT.md` = full 5-judge evaluation: 10 bugs found & fixed, 86/100, plus the hardening pass
 - `agents.js` = pure logic (testable separately, no UI code)
-- `app.js` = only handles clicks, animations and rendering
-- No build step, no npm, no API key — works 100% in the browser
+- `app.js` = only handles clicks, animations, accessibility state and rendering
+- The deployed site has **no runtime dependency, no build step and no API key** — `package.json` exists purely so tests and linting are one command
 
 ---
 
@@ -86,6 +94,39 @@ Pick one before generating. The source is **always labelled** in the log, the da
 - In every mode, the **Devil's Advocate quality checks run locally for real** on whatever plan exists, and can send it back for revision.
 
 > **Security note:** Gemini keys belong to each user's browser. Do **not** commit an API key to this public repo — the UI is designed so no key is ever stored in code.
+
+### 🔒 Security
+
+Static browser app — there is no server, no cookie, no session, no database. What that means in practice:
+
+| Control | Where | Why |
+|---|---|---|
+| **Content-Security-Policy** | `<meta>` in `index.html` **and** a real HTTP header in `vercel.json` | `script-src 'self'` is enforceable because the app has **no inline scripts and no `on*=` handlers**; `connect-src` lists only Pollinations + `generativelanguage.googleapis.com` |
+| **API key in a header, not a URL** | `js/ai.js` → `x-goog-api-key` | a key in a query string lands in browser history, proxies and access logs. If a network blocks the custom header, it retries once with the old transport so Gemini mode never silently dies |
+| **Every interpolation escaped** | `AgentTrio.esc()` (one shared implementation) | form values *and* model output pass through it — including quote-safe output for attribute contexts |
+| **Numbers treated as numbers** | `AgentTrio.num() / pct() / clampInt()` | AI-produced `percent`/`amount` values are clamped before they reach a `style` attribute; a hostile `"99%;background:url(…)"` renders as `99%` |
+| **Class names whitelisted** | checklist priorities, tab ids | data never chooses a CSS class or an element id |
+| **Pasted rich text flattened** | schedule title editing | `paste` is intercepted and inserted as plain text; edits are read with `textContent`, never `innerHTML` |
+| **Response headers** | `vercel.json` | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `Referrerpolicy`, `Permissions-Policy` (camera/mic/geolocation/payment/usb all off), HSTS |
+
+**Honest limits.** A browser-only app cannot keep a *shared* secret: anything embedded in shipped JS is public. So Planora never embeds a key — live-by-default Pollinations is keyless, and a Gemini key is supplied by the visitor and kept in *their* `localStorage`. `js/config.local.json` is a gitignored dev convenience and is never committed. A public repo also cannot stop a visitor from spending *their own* quota — Planora instead counts Gemini requests and shows the number.
+
+### ♿ Accessibility (WCAG 2.1 AA targets)
+
+- **Contrast measured, not assumed** — `--body`, `--muted` and the `--*-ink` state colours all clear **4.5:1** on every surface in the palette (`border-color`/`accent-color` keep the brighter hues, since they are graphics, not text). The test suite recomputes the WCAG formula itself.
+- **Keyboard**: skip link, visible `:focus-visible` rings, dashboard tabs follow the ARIA tab pattern (Arrow/Home/End, one `aria-selected`, others out of the tab order), error-summary entries jump focus to the offending field.
+- **Screen readers**: one polite live region narrates agent progress (emoji stripped), tabs use `role="tab/tabpanel"`, progress bars expose `aria-valuenow`, the donut chart carries a spoken summary, agent cards state their status in words, invalid fields get `aria-invalid` plus a `role="alert"` summary.
+- **Not colour-only**: status, risk level and validation all carry text as well as colour; `prefers-contrast: more` and Windows `forced-colors` are handled.
+- **Other**: `prefers-reduced-motion` respected, `<noscript>` explains why JS is required, every control has an accessible name, decorative emoji are `aria-hidden` so they are not read aloud.
+
+### 🧪 Tests and linting
+
+```bash
+npm install        # dev-only: jsdom + eslint (the app itself has zero dependencies)
+npm test           # 99 acceptance tests: 3 views, form, agents, budget maths, schedule,
+                   # checklist, export, refresh recovery, 3 live-agent calls, SEC1–21, A11Y1–33
+npm run lint       # eslint over js/ and tests/ — currently 0 problems
+```
 
 ### Adding more AI providers
 

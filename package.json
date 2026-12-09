@@ -1,0 +1,15 @@
+{
+  "name": "planora-agent-trio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Planora — The Agent Trio: an AI event planner where three agents (Mastermind, Workhorse, Devil's Advocate) each make a real model call, then a deterministic checker forces revision. Pure static site: the app ships with zero runtime dependencies.",
+  "scripts": {
+    "test": "node tests/judges-acceptance.test.js",
+    "lint": "eslint js tests",
+    "serve": "python3 -m http.server 8000"
+  },
+  "devDependencies": {
+    "eslint": "^9.39.5",
+    "jsdom": "^31.0.1"
+  }
+}

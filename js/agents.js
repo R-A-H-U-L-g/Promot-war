@@ -12,9 +12,49 @@
    sample-generated and labelled as such in the UI.
    ============================================================ */
 
+"use strict";
+
 /* ---------- Helpers ---------- */
+
+/**
+ * Escape a value for interpolation into HTML *text or attribute* position.
+ * Quotes are included, so `aria-label="${esc(x)}"` cannot be broken out of.
+ * Anything non-string (null, numbers, objects from a live API) is stringified
+ * first, so a malformed AI response can never throw during rendering.
+ * @param {unknown} value
+ * @returns {string} HTML-safe text
+ */
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (c) => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+  ));
+}
+
+/**
+ * Coerce anything an API or a user gave us into a finite number.
+ * Replaces the old `${someValue}%` interpolations, which could paste an
+ * arbitrary string straight into a style attribute.
+ * @param {unknown} value
+ * @param {number} fallback used when the value is not a finite number
+ */
+function num(value, fallback = 0) {
+  const n = typeof value === "number" ? value : parseFloat(String(value).replace(/[,₹\s]/g, ""));
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/** Clamp to a 0-100 percentage, for widths and donut arcs. Returns a number. */
+function pct(value) {
+  return Math.min(100, Math.max(0, num(value, 0)));
+}
+
+/** Clamp an integer into [min, max]; NaN-safe. */
+function clampInt(value, min, max) {
+  const n = Math.round(num(value, min));
+  return Math.min(max, Math.max(min, n));
+}
+
 function formatINR(amount) {
-  return "₹" + Math.round(amount).toLocaleString("en-IN");
+  return "₹" + Math.round(num(amount, 0)).toLocaleString("en-IN");
 }
 
 function eventLabel(type) {
@@ -464,5 +504,10 @@ function runAgentWorkflow(eventData) {
 }
 
 if (typeof window !== "undefined") {
-  window.AgentTrio = { Mastermind, Workhorse, DevilsAdvocate, runAgentWorkflow, buildPlan, runRevisions, formatINR, eventLabel, timeToMinutes };
+  window.AgentTrio = {
+    Mastermind, Workhorse, DevilsAdvocate, runAgentWorkflow, buildPlan, runRevisions,
+    formatINR, eventLabel, timeToMinutes,
+    // shared, XSS-safe rendering helpers (single implementation for the whole app)
+    esc, num, pct, clampInt,
+  };
 }

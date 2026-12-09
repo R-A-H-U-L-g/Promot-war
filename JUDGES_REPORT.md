@@ -56,3 +56,53 @@ Static site — **no build step, no dependencies**. All 5 assets HTTP 200. GitHu
 ## 7. Verdict
 
 **Hackathon-ready: YES.** Core workflow is real, verified end-to-end, and honest about its sources. The 86/100 reflects genuine headroom (plan library, editable times, CI) — not defects. Demo Day recommendation: run **🌐 Live AI (Pollinations)** for zero-setup wow-factor, keep **🧪 Demo Mode** as the offline-safe backup, mention the **Devil's-Advocate revision loop** and **XSS/quota hardening** under Q&A.
+
+---
+
+# Post-report hardening pass (security · accessibility · code quality)
+
+Requested after the 86/100 verdict. Worked through **with fixes, not findings** — evidence is `tests/judges-acceptance.test.js`, which grew from **43 → 99 tests** (SEC1–21, A11Y1–33 added). Result: **99 passed, 0 failed**; `npx eslint js tests` reports **0 problems**; all assets HTTP 200.
+
+## Bugs this pass actually found (and fixed)
+
+| Sev | Defect | Evidence test |
+|---|---|---|
+| **Critical** | Budget percentages from a live AI response were interpolated **raw** into `innerHTML` (`<span class="pct">${c.percent}%</span>`) — a model returning `"99%;background:url(...)"` injected CSS/markup, and `undefined` leaked as text | SEC15, SEC16, SEC17 |
+| **High** | Gemini API key was sent in the **URL query string** (`?key=`) — visible to browser history, proxies, access logs and error text | SEC8, SEC9 |
+| **High** | No Content-Security-Policy at all | SEC1–SEC7 |
+| **Medium** | Number input `value="${c.amount}"` and checklist `class="priority ${item.priority}"` interpolated model data into **attribute contexts** unvalidated | SEC14, SEC18 |
+| **Medium** | `localStorage.setItem` was unguarded — Safari private mode / disabled storage threw and lost the plan | code review; `store` wrapper |
+| **Medium** | A thrown error inside the workflow left **🌐 Generate permanently disabled** (no `finally`) | A11Y30 |
+| **Low** | Text tokens `--muted` (2.68:1), `--body` (4.42:1) and `--success/--warning/--error` as text (2.13–3.49:1) **failed WCAG AA** | A11Y16–A11Y19 |
+| **Low** | `#formError` was a `<p>` that received a list via `innerHTML` (invalid HTML) | A11Y25 |
+
+Regressions I introduced and my own suite caught (documented, because hiding them would be worse): debounced plan-saving lost edits made just before a refresh (**T6.2, T5.3, T8.4**) → reverted to synchronous writes; renaming element ids broke `#homeView` queries (**T1.x**) → ids kept stable; a local `const pct` shadowed the shared helper → renamed; `instanceof TypeError` failed across realms → now compares `err.name`; two tests were themselves wrong (an HTML comment produced a `<script>` false positive; a contrast regex matched `border-color`) → fixed properly rather than loosened.
+
+## Security controls now in place
+
+CSP enforced twice (meta for GitHub Pages/`file://`, HTTP header for Vercel, where `frame-ancestors`/`sandbox` actually work); `script-src 'self'` is safe because the app ships **no inline script and no `on*` handler** (SEC5, SEC7 assert this). Key moves: `x-goog-api-key` header with a one-time automatic retry on the legacy query transport when a preflight blocks the custom header (SEC14) — availability kept, exposure reduced. Shared `AgentTrio.esc()` (quote-safe, so attribute contexts are covered), `num()/pct()/clampInt()` for every numeric interpolation, whitelisted class names, `paste` flattened to plain text, `rel="noopener noreferrer"` + `no-referrer` on the only external links, and response headers `nosniff / DENY / Referrer-Policy / Permissions-Policy / HSTS`.
+
+**Limits stated plainly:** a static browser app cannot hold a shared secret — no key is ever shipped; a visitor's Gemini key lives in their own `localStorage`; nothing prevents a user from spending their own quota (Planora counts and displays it instead).
+
+## Accessibility now delivered
+
+Skip link targeting the visible view; ARIA tab pattern with Arrow/Home/End and correct `tabindex`; polite live region narrating each agent step with emoji stripped; `aria-invalid` + `role="alert"` error summary whose entries move focus to the offending field; `role="progressbar"` with live `aria-valuenow`; text alternative for the donut; agent status in words, not colour alone; `aria-busy`; contrast verified by recomputing the WCAG formula (4.5:1 on every surface); `:focus-visible` rings; `prefers-reduced-motion`, `prefers-contrast: more`, Windows `forced-colors`; `<noscript>` explanation; every control named (A11Y4 enumerates them all).
+
+**Not verified:** these are DOM/attribute/style-token assertions in jsdom. A real screen-reader smoke test (VoiceOver/NVDA) and a Lighthouse run need a browser and were **not** performed — that is the honest gap.
+
+## Code quality
+
+One shared escaping/number helper set instead of two local copies (SEC20 asserts no duplicates); `store` abstraction for all persistence; delegated listeners replacing per-render attachment (tabs, checklist, budget, schedule); `'use strict'` in all three files; `esc()` hardened for non-string model output; dead bindings removed; ESLint config committed (dev-only) with the ruleset above at zero problems; `package.json` gives `npm test` / `npm run lint` / `npm run serve` while the shipped site still has **no runtime dependencies**.
+
+## Updated scoring view (same weights, strict)
+
+| Judge | Before | After | Reason |
+|---|---|---|---|
+| J1 Problem/Innovation | 26/30 | 26/30 | unchanged by this pass |
+| J2 UI/UX | 13/15 | **14/15** | AA contrast + visible focus + keyboard tabs; still no SR verification |
+| J3 AI multi-agent | 17/20 | **18/20** | live narration, `aria-busy`, honest per-agent status now machine-readable too |
+| J4 Backend/Security/Eng | 13/15 | **14/15** | CSP, key-in-header, clamped interpolation, lint + 99 tests; no CI/server |
+| J5 Real-world practicality | 17/20 | 17/20 | unchanged |
+| **Total** | **86/100** | **89/100** | +2 security, +1 accessibility |
+
+Remaining: no CI running the suite, no plan library, schedule times not editable, Pollinations latency, and no assistive-technology verification. `Hackathon-ready: YES`.
