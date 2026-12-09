@@ -3,14 +3,37 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light" />
+  <meta name="theme-color" content="#6955E8" />
   <title>Planora — The Agent Trio | AI Event Planner</title>
   <meta name="description" content="Three intelligent AI agents working together to turn your event ideas into a perfectly organised plan." />
+
+  <!--
+    Content Security Policy. Only the three external origins the code really
+    touches are allowed: Google Fonts (styles + font files) and the two AI APIs
+    in connect-src. Everything else — inline <script>, object, base, form
+    targets — is refused. There are no inline scripts and no on* attributes in
+    this project, so 'script-src self' is safe to enforce.
+    NOTE: frame-ancestors / sandbox are ignored inside a <meta> CSP; they are
+    delivered as real HTTP headers in vercel.json.
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://text.pollinations.ai https://generativelanguage.googleapis.com; form-action 'none'; base-uri 'self'; object-src 'none'; upgrade-insecure-requests" />
+
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" referrerpolicy="no-referrer" />
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
+
+<a class="skip-link" href="#main">Skip to main content</a>
+
+<!-- Announces agent progress to screen readers without changing the visual UI. -->
+<p class="sr-only" id="liveStatus" role="status" aria-live="polite" aria-atomic="true"></p>
+
+<noscript>
+  <p class="noscript-note">Planora needs JavaScript: the three AI agents run in your browser. Without it you can still read the problem statement and the agent descriptions below, but no plan can be generated.</p>
+</noscript>
 
 <!-- ================= NAVBAR ================= -->
 <header class="navbar">
@@ -21,18 +44,18 @@
       </span>
       Planora
     </a>
-    <nav class="nav-links">
+    <nav class="nav-links" aria-label="Primary">
       <a href="#" data-nav="dashboard-link">Dashboard</a>
       <a href="#" data-nav="create">My Events</a>
       <a href="#" data-nav="how">How It Works</a>
     </nav>
     <div class="nav-actions">
-      <button class="icon-btn" id="notifBtn" aria-label="Notifications" title="Notifications">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-        <span class="notif-dot"></span>
+      <button type="button" class="icon-btn" id="notifBtn" aria-label="Notifications" title="Notifications">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+        <span class="notif-dot" aria-hidden="true"></span>
       </button>
-      <span class="avatar" title="Your account">P</span>
-      <button class="btn-primary btn-sm" data-nav="create">Create Event</button>
+      <span class="avatar" title="Your account" aria-hidden="true">P</span>
+      <button type="button" class="btn-primary btn-sm" data-nav="create">Create Event</button>
     </div>
   </div>
 </header>
@@ -46,7 +69,7 @@
         <h1>Every Event Deserves a Perfect Plan.</h1>
         <p class="hero-sub">Meet your intelligent event planning team. Plan schedules, manage budgets and eliminate last-minute surprises with three collaborative AI agents.</p>
         <div class="hero-cta">
-          <button class="btn-primary btn-lg" data-nav="create">✦ Create My Event Plan <span class="btn-arrow">→</span></button>
+          <button class="btn-primary btn-lg" data-nav="create"><span class="ico" aria-hidden="true">✦</span> Create My Event Plan <span class="btn-arrow">→</span></button>
           <button class="btn-secondary btn-lg" data-nav="how">Explore How It Works</button>
         </div>
         <p class="trust-indicator"><span class="trust-dot"></span> Powered by three intelligent AI agents</p>
@@ -116,19 +139,19 @@
     <div class="section-inner">
       <h2>Everything you need to plan with confidence</h2>
       <div class="features-grid">
-        <div class="feature"><h4>🕒 Smart Schedule</h4><p>Timeline with start/end times, assigned teams and automatic overlap detection.</p></div>
-        <div class="feature"><h4>💰 Smart Budget</h4><p>7-category breakdown with donut chart, progress bars and overspend warnings.</p></div>
-        <div class="feature"><h4>✅ Smart Checklist</h4><p>Priorities, deadlines, assignees and live completion progress.</p></div>
-        <div class="feature"><h4>😈 Quality Control</h4><p>Every plan is reviewed for budget, timing, capacity and missing-task risks.</p></div>
-        <div class="feature"><h4>✏️ Fully Editable</h4><p>Edit budget amounts and schedule items, then re-validate instantly.</p></div>
-        <div class="feature"><h4>⬇️ Export Ready</h4><p>Print to PDF or download your plan as a text file anytime.</p></div>
+        <div class="feature"><h4><span class="ico" aria-hidden="true">🕒</span> Smart Schedule</h4><p>Timeline with start/end times, assigned teams and automatic overlap detection.</p></div>
+        <div class="feature"><h4><span class="ico" aria-hidden="true">💰</span> Smart Budget</h4><p>7-category breakdown with donut chart, progress bars and overspend warnings.</p></div>
+        <div class="feature"><h4><span class="ico" aria-hidden="true">✅</span> Smart Checklist</h4><p>Priorities, deadlines, assignees and live completion progress.</p></div>
+        <div class="feature"><h4><span class="ico" aria-hidden="true">😈</span> Quality Control</h4><p>Every plan is reviewed for budget, timing, capacity and missing-task risks.</p></div>
+        <div class="feature"><h4><span class="ico" aria-hidden="true">✏️</span> Fully Editable</h4><p>Edit budget amounts and schedule items, then re-validate instantly.</p></div>
+        <div class="feature"><h4><span class="ico" aria-hidden="true">⬇️</span> Export Ready</h4><p>Print to PDF or download your plan as a text file anytime.</p></div>
       </div>
     </div>
   </section>
 
   <footer class="footer">
     <p><strong>Planora — The Agent Trio</strong> • Simple enough for first-time users, smart enough for hackathon judges.</p>
-    <p class="footer-note">Two modes, always labelled: <b>🌐 Live AI</b> (free Pollinations.ai API) or <b>🧪 Demo Mode</b> (local templates). We never pretend a mock response came from a live model.</p>
+    <p class="footer-note">Two modes, always labelled: <b><span class="ico" aria-hidden="true">🌐</span> Live AI</b> (free Pollinations.ai API) or <b><span class="ico" aria-hidden="true">🧪</span> Demo Mode</b> (local templates). We never pretend a mock response came from a live model.</p>
   </footer>
 </main>
 
@@ -151,11 +174,11 @@
         <div class="form-grid">
           <label class="field">
             <span>Event Name *</span>
-            <input type="text" id="eventName" placeholder="e.g. Annual Tech Fest 2026" required />
+            <input type="text" id="eventName" name="eventName" autocomplete="off" placeholder="e.g. Annual Tech Fest 2026" required />
           </label>
           <label class="field">
             <span>Event Type *</span>
-            <select id="eventType" required>
+            <select id="eventType" name="eventType" required>
               <option value="college_fest">🎓 College Fest</option>
               <option value="birthday">🎂 Birthday</option>
               <option value="wedding">💍 Wedding</option>
@@ -167,58 +190,59 @@
           </label>
           <label class="field">
             <span>Event Date *</span>
-            <input type="date" id="eventDate" required />
+            <input type="date" id="eventDate" name="eventDate" required />
           </label>
           <label class="field">
             <span>Event Location *</span>
-            <input type="text" id="eventLocation" placeholder="e.g. City Auditorium, Buxar" required />
+            <input type="text" id="eventLocation" name="eventLocation" autocomplete="address-level2" placeholder="e.g. City Auditorium, Buxar" required />
           </label>
           <label class="field">
             <span>Total Budget (₹ INR) *</span>
-            <input type="number" id="budget" min="1000" step="500" value="50000" required />
-            <small>Minimum ₹1,000</small>
+            <input type="number" id="budget" name="budget" inputmode="numeric" min="1000" max="100000000" step="500" value="50000" required aria-describedby="budgetHint" />
+            <small id="budgetHint">Minimum ₹1,000, up to ₹1 crore</small>
           </label>
           <label class="field">
             <span>Number of Guests *</span>
-            <input type="number" id="guests" min="10" max="10000" step="10" value="200" required />
-            <small>10 to 10,000 guests</small>
+            <input type="number" id="guests" name="guests" inputmode="numeric" min="10" max="10000" step="10" value="200" required aria-describedby="guestsHint" />
+            <small id="guestsHint">Between 10 and 10,000 guests</small>
           </label>
           <label class="field full">
             <span>Additional Requirements <em>(optional)</em></span>
-            <textarea id="requirements" rows="3" placeholder="e.g. Outdoor venue, live band, projector needed, vegetarian food only…"></textarea>
+            <textarea id="requirements" name="requirements" rows="3" aria-describedby="requirementsHint" placeholder="e.g. Outdoor venue, live band, projector needed, vegetarian food only…"></textarea>
+            <small id="requirementsHint">The Devil's Advocate reads this text — mentions like "projector" or "vegetarian" become real checks in the risk report.</small>
           </label>
         </div>
         <div class="source-toggle" role="radiogroup" aria-label="AI source">
           <label class="source-opt">
             <input type="radio" name="aiSource" value="pollinations" checked />
-            <span class="src-box"><b>🌐 Live AI — Free</b><small>Pollinations API · no key needed</small></span>
+            <span class="src-box"><b><span class="ico" aria-hidden="true">🌐</span> Live AI — Free</b><small>Pollinations API · no key needed</small></span>
           </label>
           <label class="source-opt">
             <input type="radio" name="aiSource" value="gemini" />
-            <span class="src-box"><b>🔑 Live AI — Gemini</b><small>Google free tier · your own key</small></span>
+            <span class="src-box"><b><span class="ico" aria-hidden="true">🔑</span> Live AI — Gemini</b><small>Google free tier · your own key</small></span>
           </label>
           <label class="source-opt">
             <input type="radio" name="aiSource" value="demo" />
-            <span class="src-box"><b>🧪 Demo Mode</b><small>Offline local templates</small></span>
+            <span class="src-box"><b><span class="ico" aria-hidden="true">🧪</span> Demo Mode</b><small>Offline local templates</small></span>
           </label>
         </div>
 
         <div class="key-row" id="geminiKeyRow" hidden>
           <label class="field">
-            <span>Gemini API key 🔒</span>
-            <input type="password" id="geminiKey" placeholder="Paste your AIza… or AQ.… key (AI Studio)" autocomplete="off" spellcheck="false" />
-            <small>Leave empty if your local key is in <code>js/config.local.json</code> (gitignored — never committed). Otherwise it's stored <b>only in this browser</b> (localStorage) and sent only to googleapis.com. Get a free key: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey ↗</a></small>
+            <span>Gemini API key <span class="ico" aria-hidden="true">🔒</span></span>
+            <input type="password" id="geminiKey" name="geminiKey" placeholder="Paste your AIza… or AQ.… key (AI Studio)" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" aria-describedby="keyHint" />
+            <small id="keyHint">Leave empty if your local key is in <code>js/config.local.json</code> (gitignored — never committed). Otherwise it's stored <b>only in this browser</b> (localStorage) and sent only to googleapis.com. Get a free key: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">aistudio.google.com/apikey ↗</a></small>
             <button type="button" class="link-btn" id="clearKeyBtn">Remove saved key</button>
           </label>
         </div>
         <div class="source-actions">
-          <button type="button" class="btn-secondary btn-sm" id="testApiBtn">🔌 Test connection</button>
+          <button type="button" class="btn-secondary btn-sm" id="testApiBtn"><span class="ico" aria-hidden="true">🔌</span> Test connection</button>
           <span class="test-res" id="testResult" hidden></span>
         </div>
 
         <p class="source-note" id="sourceNote">Live mode: your event details are sent from your browser to the selected AI API. If it is unreachable, Planora falls back to Demo Mode and labels it — the quality checks always run locally for real.</p>
-        <p class="form-error" id="formError" hidden></p>
-        <button type="submit" class="btn-gradient" id="generateBtn"><span class="btn-spinner" hidden></span><span class="btn-label">✦ Generate Event Plan →</span></button>
+        <div class="form-error" id="formError" role="alert" tabindex="-1" hidden></div>
+        <button type="submit" class="btn-gradient" id="generateBtn"><span class="btn-spinner" hidden></span><span class="ico" aria-hidden="true">✦</span><span class="btn-label">Generate Event Plan →</span></button>
       </form>
     </section>
 
@@ -267,7 +291,7 @@
       </div>
 
       <div id="stepsBox" class="steps-box" hidden>
-        <h3>🗺️ Mastermind's Plan — Steps & Assignments</h3>
+        <h3><span class="ico" aria-hidden="true">🗺️</span> Mastermind's Plan — Steps & Assignments</h3>
         <ol id="stepsList"></ol>
       </div>
 
@@ -289,20 +313,20 @@
 <main id="dashboardView" hidden>
   <div class="dashboard-layout">
     <!-- Sidebar -->
-    <aside class="sidebar">
-      <button class="back-link" data-nav="create">← Edit Event Details</button>
-      <nav class="sidebar-nav">
-        <button class="side-item active" data-tab="overview">📊 Overview</button>
-        <button class="side-item" data-tab="schedule">🕒 Event Schedule</button>
-        <button class="side-item" data-tab="budget">💰 Budget Planner</button>
-        <button class="side-item" data-tab="checklist">✅ Task Checklist</button>
-        <button class="side-item" data-tab="quality">😈 Risk Analysis</button>
+    <aside class="sidebar" aria-label="Plan sections">
+      <button type="button" class="back-link" data-nav="create">← Edit Event Details</button>
+      <nav class="sidebar-nav" role="tablist" aria-label="Plan sections" id="dashTabs">
+        <button type="button" class="side-item active" id="tab-overview" data-tab="overview" role="tab" aria-selected="true" aria-controls="panel-overview"><span class="ico" aria-hidden="true">📊</span> Overview</button>
+        <button type="button" class="side-item" id="tab-schedule" data-tab="schedule" role="tab" aria-selected="false" aria-controls="panel-schedule" tabindex="-1"><span class="ico" aria-hidden="true">🕒</span> Event Schedule</button>
+        <button type="button" class="side-item" id="tab-budget" data-tab="budget" role="tab" aria-selected="false" aria-controls="panel-budget" tabindex="-1"><span class="ico" aria-hidden="true">💰</span> Budget Planner</button>
+        <button type="button" class="side-item" id="tab-checklist" data-tab="checklist" role="tab" aria-selected="false" aria-controls="panel-checklist" tabindex="-1"><span class="ico" aria-hidden="true">✅</span> Task Checklist</button>
+        <button type="button" class="side-item" id="tab-quality" data-tab="quality" role="tab" aria-selected="false" aria-controls="panel-quality" tabindex="-1"><span class="ico" aria-hidden="true">😈</span> Risk Analysis</button>
       </nav>
       <div class="sidebar-actions">
-        <button class="btn-primary btn-block" id="regenerateBtn">↺ Regenerate Plan</button>
-        <button class="btn-secondary btn-block" id="printBtn">🖨️ Print / Save PDF</button>
-        <button class="btn-secondary btn-block" id="downloadBtn">⬇️ Download (.txt)</button>
-        <button class="btn-secondary btn-block" id="copyBtn">📋 Copy Plan</button>
+        <button type="button" class="btn-primary btn-block" id="regenerateBtn">↺ Regenerate Plan</button>
+        <button type="button" class="btn-secondary btn-block" id="printBtn"><span class="ico" aria-hidden="true">🖨️</span> Print / Save PDF</button>
+        <button type="button" class="btn-secondary btn-block" id="downloadBtn"><span class="ico" aria-hidden="true">⬇️</span> Download (.txt)</button>
+        <button type="button" class="btn-secondary btn-block" id="copyBtn"><span class="ico" aria-hidden="true">📋</span> Copy Plan</button>
       </div>
     </aside>
 
@@ -316,7 +340,7 @@
       <div class="demo-banner" id="bannerDash"></div>
 
       <!-- Overview panel -->
-      <section class="tab-panel" id="panel-overview">
+      <section class="tab-panel" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
         <div class="card">
           <h2 class="card-title">Event Overview</h2>
           <div class="overview-grid" id="overviewGrid"></div>
@@ -333,15 +357,15 @@
       </section>
 
       <!-- Schedule panel -->
-      <section class="card tab-panel" id="panel-schedule" hidden>
-        <h2 class="card-title">Event Schedule <small class="edit-hint">✏️ Click any activity name to edit it</small></h2>
+      <section class="card tab-panel" id="panel-schedule" role="tabpanel" aria-labelledby="tab-schedule" tabindex="0" hidden>
+        <h2 class="card-title">Event Schedule <small class="edit-hint"><span class="ico" aria-hidden="true">✏️</span> Click any activity name to edit it</small></h2>
         <div id="overlapAlert"></div>
         <div id="scheduleList" class="timeline"></div>
       </section>
 
       <!-- Budget panel -->
-      <section class="card tab-panel" id="panel-budget" hidden>
-        <h2 class="card-title">Budget Planner <small class="edit-hint">✏️ Amounts are editable — totals re-validate automatically</small></h2>
+      <section class="card tab-panel" id="panel-budget" role="tabpanel" aria-labelledby="tab-budget" tabindex="0" hidden>
+        <h2 class="card-title">Budget Planner <small class="edit-hint"><span class="ico" aria-hidden="true">✏️</span> Amounts are editable — totals re-validate automatically</small></h2>
         <div id="budgetAlert"></div>
         <div class="budget-layout">
           <div class="donut-wrap">
@@ -356,18 +380,18 @@
       </section>
 
       <!-- Checklist panel -->
-      <section class="card tab-panel" id="panel-checklist" hidden>
+      <section class="card tab-panel" id="panel-checklist" role="tabpanel" aria-labelledby="tab-checklist" tabindex="0" hidden>
         <h2 class="card-title">Task Checklist</h2>
         <div class="progress-wrap">
-          <div class="progress-bar"><div id="checkProgress"></div></div>
+          <div class="progress-bar" role="progressbar" id="checkProgressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-labelledby="checkProgressText"><div id="checkProgress"></div></div>
           <span id="checkProgressText">0% done</span>
         </div>
         <div id="checklistGroups"></div>
       </section>
 
       <!-- Quality panel -->
-      <section class="card tab-panel" id="panel-quality" hidden>
-        <h2 class="card-title">😈 Risk Analysis — Quality Control Report</h2>
+      <section class="card tab-panel" id="panel-quality" role="tabpanel" aria-labelledby="tab-quality" tabindex="0" hidden>
+        <h2 class="card-title"><span class="ico" aria-hidden="true">😈</span> Risk Analysis — Quality Control Report</h2>
         <p class="card-sub">Every check below actually ran on your plan. If issues were found, Workhorse revised them and the plan was re-checked.</p>
         <div id="riskReport"></div>
         <div id="advisoryBox" hidden></div>

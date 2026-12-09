@@ -34,7 +34,12 @@ function boot(fetchImpl) {
     return fetchImpl(url, opts);
   };
   for (const f of ["js/agents.js", "js/ai.js", "js/app.js"]) {
-    window.eval(fs.readFileSync(path.join(REPO, f), "utf8"));
+    // The app ships "use strict" at file top (correct for <script src>). Inside
+    // eval() a strict directive also localises function declarations, which
+    // would break the eval("buildPlainTextPlan()") calls below — so the
+    // harness drops only that directive; every line of logic is unchanged.
+    const src = fs.readFileSync(path.join(REPO, f), "utf8").replace(/^\s*"use strict";\s*/m, "");
+    window.eval(src);
   }
   return window;
 }
@@ -141,12 +146,23 @@ const auditDraft = { findings: [{ severity: "medium", title: "Noise permission f
 
   /* ============ TEST 6 — CHECKLIST ============ */
   const boxes6 = w5.document.querySelectorAll("#checklistGroups input[type=checkbox]");
+  // A real checkbox "change" bubbles (per spec); the handler is delegated on
+  // #checklistGroups, so the event must be dispatched the way a browser sends it.
   boxes6[0].checked = true;
-  boxes6[0].dispatchEvent(new w5.Event("change"));
+  boxes6[0].dispatchEvent(new w5.Event("change", { bubbles: true }));
   await sleep(50);
   t("T6.1 completion % updates", w5.document.getElementById("checkProgressText").textContent.includes("done"));
   const st6 = JSON.parse(w5.localStorage.getItem("planora.lastPlan")).plan;
   t("T6.2 task completion SAVED to plan (bug fix)", st6.checklist.some((g) => g.items.some((i) => i.done === true)));
+  // strongest proof of the delegated listener: an actual click, no hand-built event
+  const boxes6b = w5.document.querySelectorAll("#checklistGroups input[type=checkbox]");
+  const unticked = Array.from(boxes6b).find((b) => !b.checked);
+  unticked.click();
+  await sleep(30);
+  const st6b = JSON.parse(w5.localStorage.getItem("planora.lastPlan")).plan;
+  const doneCount = st6b.checklist.reduce((n, g) => n + g.items.filter((i) => i.done).length, 0);
+  t("T6.2b clicking a checkbox persists via delegation", doneCount >= 2);
+  t("T6.2c progress bar announces aria-valuenow", /\d/.test(w5.document.getElementById("checkProgressbar").getAttribute("aria-valuenow")));
 
   /* ============ TEST 7 — EXPORT ============ */
   const txt = w5.eval("buildPlainTextPlan()");
@@ -226,6 +242,263 @@ const auditDraft = { findings: [{ severity: "medium", title: "Noise permission f
   submit(wG);
   await until(() => stored(wG) && stored(wG).plan && stored(wG).plan.source === "demo-fallback");
   t("E9 garbage AI output -> safe labelled fallback", JSON.parse(wG.localStorage.getItem("planora.lastPlan")).plan.source === "demo-fallback");
+
+  /* ============ SECURITY (SEC) ============ */
+  const HTML = fs.readFileSync(path.join(REPO, "index.html"), "utf8");
+  const JS_ALL = ["js/agents.js", "js/ai.js", "js/app.js"].map((f) => fs.readFileSync(path.join(REPO, f), "utf8")).join("\n");
+  const HTML_CODE = HTML.replace(/<!--[\s\S]*?-->/g, "");   // comments are not markup
+  const VERCEL = fs.readFileSync(path.join(REPO, "vercel.json"), "utf8");
+
+  const csp = (HTML.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/) || [])[1] || "";
+  const dir = (name) => (csp.split(";").find((d) => d.trim().startsWith(name + " ")) || "").trim();
+  t("SEC1 CSP present and script-src is 'self' only (no inline JS possible)", dir("script-src") === "script-src 'self'");
+  t("SEC2 CSP forbids unsafe-eval / unsafe-inline for scripts", !/unsafe-(eval|inline)/.test(dir("script-src")));
+  t("SEC3 connect-src allowlists exactly the two AI origins (+ self)", (() => {
+    const list = dir("connect-src").replace("connect-src", "").split(/\s+/).filter(Boolean).sort();
+    return list.join(" ") === "'self' https://generativelanguage.googleapis.com https://text.pollinations.ai";
+  })());
+  t("SEC4 CSP pins base-uri, object-src and form-action", dir("object-src") === "object-src 'none'" && dir("base-uri") === "base-uri 'self'" && dir("form-action") === "form-action 'none'");
+  t("SEC5 no inline event handler attributes in any shipped source", !/\son[a-z]{3,12}="/.test(HTML_CODE) && !/\son[a-z]{3,12}="/.test(JS_ALL));
+  t("SEC6 deployment delivers CSP + hardening as real HTTP headers", /Content-Security-Policy/.test(VERCEL) && /X-Content-Type-Options/.test(VERCEL) && /X-Frame-Options/.test(VERCEL) && /Referrer-Policy/.test(VERCEL) && /Permissions-Policy/.test(VERCEL));
+  t("SEC7 scripts are all external files (so script-src 'self' cannot break the app)", (HTML_CODE.match(/<script[^>]*\ssrc=/g) || []).length === 3 && !/<script>/.test(HTML_CODE));
+
+  // --- Gemini key transport: header, never a URL ---
+  const KEY = "AIzaTestKeyForAcceptance0000000000000000";
+  const geminiCalls = [];
+  const gmock = async (url, opts) => {
+    geminiCalls.push({ url: String(url), headers: (opts && opts.headers) || {} });
+    return { ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(goodDraft) }] } }], usageMetadata: { totalTokens: 120 } }) };
+  };
+  const wSec = boot(async (url, opts) => {
+    if (/generativelanguage/.test(String(url))) return gmock(url, opts);
+    return mockOk(stepsDraft);
+  });
+  wSec.document.querySelector('input[name="aiSource"][value="gemini"]').checked = true;
+  wSec.document.getElementById("geminiKey").value = KEY;
+  wSec.document.getElementById("geminiKey").dispatchEvent(new wSec.Event("input", { bubbles: true }));
+  wSec.document.querySelector('[data-nav="create"]').click();
+  fillForm(wSec);
+  submit(wSec);
+  await until(() => dashReady(wSec) && geminiCalls.length >= 2);
+  t("SEC8 Gemini calls carry no key in the URL", geminiCalls.length > 0 && geminiCalls.every((c) => !/[?&]key=/.test(c.url)));
+  t("SEC9 the key travels in the x-goog-api-key header", geminiCalls.every((c) => c.headers["x-goog-api-key"] === KEY));
+  t("SEC10 key is never rendered into the page", !wSec.document.body.innerHTML.includes(KEY) && !wSec.document.body.textContent.includes(KEY.slice(0, 14)));
+  t("SEC11 key is never written into the exported plan", !wSec.eval("buildPlainTextPlan()").includes(KEY));
+  t("SEC12 key is never copied into the saved plan blob", (wSec.localStorage.getItem("planora.lastPlan") || "").indexOf(KEY) === -1);
+  t("SEC13 key is only in its dedicated storage slot", (wSec.localStorage.getItem("planora.geminiKey") || "") === KEY);
+
+  // --- transport fallback when a preflight blocks the custom header ---
+  const seq = [];
+  const wFb = boot(async (url, opts) => {
+    if (!/generativelanguage/.test(String(url))) return mockOk(stepsDraft);
+    seq.push({ url: String(url), headers: (opts && opts.headers) || {} });
+    if (seq.length === 1) throw new TypeError("Failed to fetch"); // blocked preflight surfaces as TypeError
+    return gmock(url, opts);
+  });
+  wFb.document.querySelector('input[name="aiSource"][value="gemini"]').checked = true;
+  wFb.document.getElementById("geminiKey").value = KEY;
+  wFb.document.querySelector('[data-nav="create"]').click();
+  fillForm(wFb);
+  submit(wFb);
+  await until(() => seq.length >= 2 || dashReady(wFb) || stored(wFb), 10000);
+  t("SEC14 blocked preflight falls back to query transport instead of dying", seq.length >= 2 && /[?&]key=/.test(seq[seq.length - 1].url));
+
+  // --- numeric interpolations are clamped, not trusted ---
+  const wNum = boot();
+  wNum.document.querySelector('input[name="aiSource"][value="demo"]').checked = true;
+  wNum.document.querySelector('[data-nav="create"]').click();
+  fillForm(wNum);
+  submit(wNum);
+  await until(() => dashReady(wNum));
+  {
+    const st = JSON.parse(wNum.localStorage.getItem("planora.lastPlan"));
+    st.plan.budget.categories[0].percent = 5000;                                   // absurd
+    st.plan.budget.categories[1].percent = "99%;background:url(https://evil.example)"; // injection
+    delete st.plan.budget.categories[2].percent;                                   // missing
+    wNum.localStorage.setItem("planora.lastPlan", JSON.stringify(st));
+    // restorePlanState() is the app's own boot path: it re-renders the budget
+    wNum.eval("restorePlanState()");
+  }
+  const barHtml = wNum.document.getElementById("budgetTable").innerHTML;
+  t("SEC15 absurd percent is clamped to 100", !/width:5000%/.test(barHtml) && /width:100%/.test(barHtml));
+  t("SEC16 hostile percent cannot inject CSS or a remote URL", !/evil\.example/.test(barHtml) && !/99%;background:url/.test(barHtml));
+  t("SEC17 missing percent renders 0, never NaN", !/NaN/.test(barHtml) && !/undefined/.test(barHtml));
+
+  const wX = boot();
+  wX.document.querySelector('input[name="aiSource"][value="demo"]').checked = true;
+  wX.document.querySelector('[data-nav="create"]').click();
+  fillForm(wX, { name: `X" onmouseover="alert(1)`, loc: `Y' autofocus onfocus='alert(2)` });
+  submit(wX);
+  await until(() => dashReady(wX));
+  t("SEC18 attribute-context injection is inert", !wX.document.querySelector("[onmouseover]") && !wX.document.querySelector("[onfocus]"));
+  {
+    const escSample = 'a"b\'c<d>e&';                    // quote, angle bracket and ampersand hazards
+    const escOut = wX.eval("AgentTrio.esc")(escSample);  // run the page's own helper
+    t("SEC19 esc() escapes quotes as well as angle brackets", escOut === "a&quot;b&#39;c&lt;d&gt;e&amp;");
+  }
+  t("SEC20 a single shared esc implementation (no local copies)", !/function esc\s*\(/.test(fs.readFileSync(path.join(REPO, "js/app.js"), "utf8")));
+
+  // --- pasted rich text is flattened before it can reach the plan ---
+  const pasteResult = wX.eval(`(() => {
+    const strong = document.querySelector("#scheduleList strong[contenteditable]");
+    if (!strong) return "no-target";
+    let prevented = false;
+    const ev = new Event("paste", { bubbles: true, cancelable: true });
+    ev.clipboardData = { getData: () => "<img src=x onerror=alert(1)>Rich" };
+    const native = Event.prototype.preventDefault;
+    ev.preventDefault = function () { prevented = true; native.call(this); };
+    document.execCommand = () => true;
+    strong.focus();
+    strong.dispatchEvent(ev);
+    return prevented ? "prevented" : "not-prevented";
+  })()`);
+  t("SEC21 paste into a schedule title is intercepted (plain text only)", pasteResult === "prevented");
+
+  /* ============ ACCESSIBILITY (A11Y) ============ */
+  t("A11Y1 document language, title and description present", /<html lang="en"/.test(HTML) && /<title>\s*Planora/.test(HTML) && /name="description"/.test(HTML));
+  t("A11Y2 skip link is the first focusable element and targets the visible view", (() => {
+    const first = wNum.document.body.querySelector("a, button, input, select, textarea, [tabindex]");
+    return !!first && first.classList.contains("skip-link") && /^#[a-z]+View$/.test(first.getAttribute("href")) && first.getAttribute("href") === "#dashboardView";
+  })());
+  t("A11Y3 a single polite status live region exists", (() => {
+    const r = wNum.document.getElementById("liveStatus");
+    return !!r && r.getAttribute("role") === "status" && r.getAttribute("aria-live") === "polite" && r.classList.contains("sr-only");
+  })());
+  t("A11Y4 every form control has an accessible name", (() => {
+    const unnamed = Array.from(wNum.document.querySelectorAll("input:not([type=hidden]), select, textarea")).filter((el) => {
+      if (el.getAttribute("aria-label") || el.closest("label")) return false;
+      const id = el.getAttribute("id");
+      return !(id && wNum.document.querySelector('label[for="' + id + '"]'));
+    });
+    return unnamed.length === 0;
+  })());
+  t("A11Y5 field hints are programmatically attached", (() => {
+    const ref = wNum.document.getElementById("budget").getAttribute("aria-describedby");
+    return !!ref && /1,000/.test(wNum.document.getElementById(ref).textContent);
+  })());
+  t("A11Y6 the key field's storage warning is reachable by AT", (() => {
+    const ref = wNum.document.getElementById("geminiKey").getAttribute("aria-describedby");
+    return !!ref && /localStorage/.test(wNum.document.getElementById(ref).textContent);
+  })());
+  t("A11Y7 tablist: exactly one selected tab, the rest out of the tab order", (() => {
+    const tabs = Array.from(wNum.document.querySelectorAll('[role="tab"]'));
+    return tabs.length === 5 && tabs.filter((x) => x.getAttribute("aria-selected") === "true").length === 1 && tabs.filter((x) => x.tabIndex === -1).length === 4;
+  })());
+  t("A11Y8 aria-controls and aria-labelledby agree in both directions", Array.from(wNum.document.querySelectorAll('[role="tab"]')).every((tab) => {
+    const panel = wNum.document.getElementById(tab.getAttribute("aria-controls"));
+    return !!panel && panel.getAttribute("role") === "tabpanel" && panel.getAttribute("aria-labelledby") === tab.id;
+  }));
+  const tabEls = Array.from(wNum.document.querySelectorAll('[role="tab"]'));
+  tabEls[0].focus();
+  tabEls[0].dispatchEvent(new wNum.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  t("A11Y9 ArrowRight switches tab and panel by keyboard", (() => {
+    const sel = wNum.document.querySelector('[role="tab"][aria-selected="true"]');
+    return sel.dataset.tab === "schedule" && !wNum.document.getElementById("panel-schedule").hidden && wNum.document.getElementById("panel-overview").hidden;
+  })());
+  wNum.document.querySelector('[role="tab"][aria-selected="true"]').dispatchEvent(new wNum.KeyboardEvent("keydown", { key: "End", bubbles: true }));
+  t("A11Y10 End key jumps to the last tab and focus follows", (() => {
+    const sel = wNum.document.querySelector('[role="tab"][aria-selected="true"]');
+    return sel.dataset.tab === "quality" && wNum.document.activeElement === sel;
+  })());
+  tabEls[0].dispatchEvent(new wNum.KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+  t("A11Y11 Home key returns to Overview", wNum.document.querySelector('[role="tab"][aria-selected="true"]').dataset.tab === "overview");
+  t("A11Y12 hidden panels use the hidden attribute (not display:none alone)", (() => {
+    const hidden = Array.from(wNum.document.querySelectorAll('[role="tabpanel"][hidden]'));
+    return hidden.length === 4;
+  })());
+  t("A11Y13 budget bars expose numeric progressbar state", (() => {
+    const bars = Array.from(wNum.document.querySelectorAll('#budgetTable [role="progressbar"]'));
+    return bars.length >= 6 && bars.every((b) => {
+      const v = Number(b.getAttribute("aria-valuenow"));
+      return v >= 0 && v <= 100 && /share of budget/.test(b.getAttribute("aria-label") || "");
+    });
+  })());
+  t("A11Y14 checklist progressbar is a real progressbar", (() => {
+    const b = wNum.document.getElementById("checkProgressbar");
+    return !!b && b.getAttribute("aria-valuemin") === "0" && b.getAttribute("aria-valuemax") === "100" && /^\d+$/.test(b.getAttribute("aria-valuenow") || "");
+  })());
+  t("A11Y15 the donut chart has a spoken summary", (() => {
+    const svg = wNum.document.getElementById("donutChart");
+    return svg.getAttribute("role") === "img" && /Budget by category/.test(svg.getAttribute("aria-label")) && /listed in the table/.test(svg.getAttribute("aria-label"));
+  })());
+
+  // measured contrast, the way WCAG defines it
+  const css = fs.readFileSync(path.join(REPO, "css/style.css"), "utf8");
+  const tok = (name) => { const m = css.match(new RegExp("--" + name + ":\\s*(#[0-9A-Fa-f]{6})")); return m && m[1]; };
+  const chan = (hex) => { const v = parseInt(hex.slice(1, 3), 16) / 255, g = parseInt(hex.slice(3, 5), 16) / 255, b = parseInt(hex.slice(5, 7), 16) / 255; return [v, g, b].map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4))); };
+  const lum = (hex) => { const [r, g, b] = chan(hex); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const contrast = (a, b) => { const hi = Math.max(lum(a), lum(b)), lo = Math.min(lum(a), lum(b)); return (hi + 0.05) / (lo + 0.05); };
+  const SURFACES = ["#FFFFFF", "#F8F9FC", "#F1F2F8"];
+  t("A11Y16 --body text >= 4.5:1 on every surface", SURFACES.every((sf) => contrast(tok("body"), sf) >= 4.5));
+  t("A11Y17 --muted text >= 4.5:1 on every surface", SURFACES.every((sf) => contrast(tok("muted"), sf) >= 4.5));
+  t("A11Y18 state inks used for text >= 4.5:1", ["success-ink", "warning-ink", "error-ink"].every((n) => { const c = tok(n); return !!c && SURFACES.every((sf) => contrast(c, sf) >= 4.5); }));
+  t("A11Y19 no bare state colour is used as a text colour", !/(^|[^(\-])color:\s*var\(--(success|warning|error)\)/m.test(css));
+  t("A11Y20 keyboard focus is visible and not suppressed", /:focus-visible\s*{[^}]*outline:\s*[23]px solid/.test(css));
+  t("A11Y21 reduced-motion, high-contrast and forced-colour modes are all handled", /prefers-reduced-motion/.test(css) && /prefers-contrast/.test(css) && /forced-colors/.test(css));
+
+  // emoji in headings, tabs and buttons must never be read aloud
+  t("A11Y22 decorative emoji inside headings/tabs/buttons are aria-hidden", (() => {
+    const EMO = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}]/u;
+    const scope = wX.document.querySelectorAll("h1, h2, h3, h4, [role='tab'], .btn-primary, .btn-secondary, .card-title, .side-item");
+    let offenders = 0, seen = 0;
+    scope.forEach((host) => {
+      const walker = wX.document.createTreeWalker(host, wX.NodeFilter.SHOW_TEXT);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (!EMO.test(node.textContent)) continue;
+        seen++;
+        let el = node.parentElement, hidden = false;
+        while (el && el !== host.parentElement) { if (el.getAttribute && el.getAttribute("aria-hidden") === "true") { hidden = true; break; } el = el.parentElement; }
+        if (!hidden) offenders++;
+      }
+    });
+    return seen >= 4 && offenders === 0;
+  })());
+  t("A11Y23 announcements carry words, not emoji names", (() => {
+    const region = wX.document.getElementById("liveStatus");
+    return !/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/u.test(region.textContent);
+  })());
+
+  // invalid form handling for AT
+  const wErr = boot();
+  wErr.document.querySelector('[data-nav="create"]').click();
+  wErr.document.getElementById("eventName").value = "";
+  wErr.document.getElementById("eventLocation").value = "";
+  wErr.document.getElementById("budget").value = "0";
+  submit(wErr);
+  t("A11Y24 invalid fields are flagged with aria-invalid", (() => {
+    const bad = wErr.document.querySelectorAll('[aria-invalid="true"]');
+    return bad.length >= 3 && wErr.document.getElementById("eventName").getAttribute("aria-invalid") === "true";
+  })());
+  t("A11Y25 error summary is role=alert, one entry per problem", (() => {
+    const box = wErr.document.getElementById("formError");
+    return box.getAttribute("role") === "alert" && !box.hidden && box.querySelectorAll("li").length >= 3 && /need attention/.test(box.textContent);
+  })());
+  t("A11Y26 focus lands on the first invalid field", wErr.document.activeElement === wErr.document.getElementById("eventName"));
+  const jump = wErr.document.querySelector('#formError button[data-focus="budget"]');
+  jump.click();
+  t("A11Y27 each summary entry jumps to its field", wErr.document.activeElement === wErr.document.getElementById("budget"));
+  wErr.document.getElementById("eventName").value = "Fixed Event";
+  wErr.document.getElementById("eventLocation").value = "Town Hall";
+  wErr.document.getElementById("budget").value = "50000";
+  submit(wErr);
+  await until(() => dashReady(wErr));
+  t("A11Y28 aria-invalid cleared and summary hidden once valid", wErr.document.querySelectorAll('[aria-invalid="true"]').length === 0 && wErr.document.getElementById("formError").hidden);
+
+  const wLive = boot();
+  wLive.document.querySelector('input[name="aiSource"][value="demo"]').checked = true;
+  wLive.document.querySelector('[data-nav="create"]').click();
+  fillForm(wLive);
+  submit(wLive);
+  await until(() => dashReady(wLive));
+  t("A11Y29 agent narration reaches the live region", wLive.document.getElementById("liveStatus").textContent.length > 24);
+  t("A11Y30 the view reports busy state, then releases it", wLive.document.getElementById("plannerView").getAttribute("aria-busy") === "false" && wLive.document.getElementById("generateBtn").getAttribute("aria-disabled") === "false" && !wLive.document.getElementById("generateBtn").disabled);
+  t("A11Y31 agent cards name their status in text, not colour alone", /Approved/i.test(wLive.document.getElementById("card-mastermind").getAttribute("aria-label") || "") && /Approved/.test(wLive.document.getElementById("status-mastermind").textContent));
+  t("A11Y32 exactly one <main> is exposed at a time", (() => {
+    const visible = Array.from(wLive.document.querySelectorAll("main")).filter((m) => !m.hidden);
+    return visible.length === 1 && visible[0].id === "dashboardView";
+  })());
+  t("A11Y33 no-JS visitors get an explanation instead of a blank screen", /<noscript>[\s\S]*JavaScript[\s\S]*<\/noscript>/.test(HTML));
 
   console.log("\n================ JUDGES' ACCEPTANCE SUITE ================");
   console.log(results.join("\n"));

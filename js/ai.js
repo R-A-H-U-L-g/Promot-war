@@ -20,6 +20,8 @@
    - Google counts failed requests against quota, so we count them too.
    ============================================================ */
 
+"use strict";
+
 const LiveAI = (function () {
   const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
   const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
@@ -108,9 +110,34 @@ Reply with ONLY valid JSON:
     return !!k && GEMINI_KEY_HINT.test(k.trim());
   }
 
+  /**
+   * Where the key travels:
+   *   1. Preferred — `x-goog-api-key` request header. The key then never appears
+   *      in a URL, so it cannot leak into browser history, proxy/access logs,
+   *      or the error text that fetch() may surface.
+   *   2. Fallback — `?key=` query form, retried only if the header request fails
+   *      before any HTTP response (a network/CORS error, typically a blocked
+   *      preflight for the custom header). Remembered for the rest of the
+   *      session so we do not pay for a failed attempt twice.
+   * Neither form sends the key anywhere except generativelanguage.googleapis.com
+   * (also enforced by the CSP connect-src in index.html).
+   */
+  let geminiKeyTransport = "header";
+
+  function geminiRequest(model, body, key) {
+    const headers = { "Content-Type": "application/json" };
+    let url = GEMINI_BASE + model + ":generateContent";
+    if (geminiKeyTransport === "header") headers["x-goog-api-key"] = key;
+    else url += "?key=" + encodeURIComponent(key);
+    return postJSON(url, { method: "POST", headers, body: JSON.stringify(body) });
+  }
+
   /* Gemini: tries GEMINI_MODELS in order; 403/404/429 → next model, else rethrow */
   async function geminiComplete(promptText, apiKey, cfg = {}) {
-    if (!isValidKey(apiKey)) {
+    // Keys come from the user's paste box; trim, cap the length and refuse
+    // control characters rather than forwarding them into a request.
+    const key = String(apiKey || "").trim().slice(0, 200).replace(/[\u0000-\u001f\s]/g, "");
+    if (!isValidKey(key)) {
       throw new Error('Gemini key missing or malformed (AI Studio keys start with "AIza" or "AQ.")');
     }
     const generationConfig = {
@@ -118,17 +145,24 @@ Reply with ONLY valid JSON:
       maxOutputTokens: cfg.maxOutputTokens ?? 4096,
     };
     if (cfg.json !== false) generationConfig.responseMimeType = "application/json";
+    const body = { contents: [{ parts: [{ text: promptText }] }], generationConfig };
     let lastErr;
     for (const model of GEMINI_MODELS) {
       try {
-        const data = await postJSON(
-          GEMINI_BASE + model + ":generateContent?key=" + encodeURIComponent(apiKey.trim()),
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ contents: [{ parts: [{ text: promptText }] }], generationConfig }),
-          }
-        );
+        let data;
+        try {
+          data = await geminiRequest(model, body, key);
+        } catch (netErr) {
+          /* A fetch rejection named "TypeError" means the request never got a
+             response (offline, DNS, CORS or a blocked preflight for our custom
+             header). Name, not instanceof: the page and a caller from another
+             realm (tests, extensions) have different TypeError constructors. */
+          const neverReachedServer = !!netErr && (netErr.name === "TypeError" || netErr.name === "NetworkError");
+          if (geminiKeyTransport === "header" && neverReachedServer) {
+            geminiKeyTransport = "query";
+            data = await geminiRequest(model, body, key);
+          } else { throw netErr; }
+        }
         const parts = data?.candidates?.[0]?.content?.parts;
         const text = Array.isArray(parts) ? parts.map((p) => p.text || "").join("") : "";
         if (!text) { lastErr = new Error("Gemini (" + model + ") replied empty"); continue; }
@@ -351,7 +385,17 @@ Reply with ONLY valid JSON:
     return { ok: true, reachable: true, ms, model: res.model, sample: String(res.text).trim().slice(0, 40) };
   }
 
-  return { mastermindDraft, draftPlan, devilReview, ping, extractJSON, normSteps, normSchedule, normBudget, normChecklist, normFindings, normTime, VALID_CATS, GEMINI_KEY_HINT };
+  return {
+    mastermindDraft, draftPlan, devilReview, ping, extractJSON,
+    normSteps, normSchedule, normBudget, normChecklist, normFindings, normTime,
+    VALID_CATS, GEMINI_KEY_HINT,
+    /**
+     * Which transport the Gemini key is currently using ("header" or "query").
+     * Read-only is enough for the UI and for the acceptance tests; it is set to
+     * "query" automatically after a blocked preflight, never by user input.
+     */
+    get geminiKeyTransport() { return geminiKeyTransport; },
+  };
 })();
 
 if (typeof window !== "undefined") {
