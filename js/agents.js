@@ -432,30 +432,37 @@ const DevilsAdvocate = {
 /* ============================================================
    ORCHESTRATOR — Mastermind → Workhorse → Devil → (fix loop)
    ============================================================ */
-function runAgentWorkflow(eventData) {
-  const steps = Mastermind.breakTask(eventData);
-  let plan = {
-    eventData, steps,
+/* Deterministic plan builder (Demo Mode templates) */
+function buildPlan(eventData) {
+  return {
+    eventData,
+    steps: Mastermind.breakTask(eventData),
     schedule: Workhorse.createSchedule(eventData),
     budget: Workhorse.splitBudget(eventData),
     checklist: Workhorse.createChecklist(eventData),
   };
-  let report = DevilsAdvocate.checkPlan(plan, eventData);
+}
+
+/* Devil's Advocate review loop — runs on ANY plan (demo or live AI) */
+function runRevisions(plan) {
+  let report = DevilsAdvocate.checkPlan(plan, plan.eventData);
   let rounds = 0;
   const revisionLog = [];
   const maxRounds = 2;
-
   while (!report.passed && report.issues.length > 0 && rounds < maxRounds) {
     const fixedIds = report.issues.map((i) => i.id);
     plan = Workhorse.fixPlan(plan, report.issues);
     revisionLog.push(`Round ${rounds + 1}: Workhorse revised [${fixedIds.join(", ")}]`);
-    report = DevilsAdvocate.checkPlan(plan, eventData);
+    report = DevilsAdvocate.checkPlan(plan, plan.eventData);
     rounds++;
   }
-
   return { plan, report, rounds, revisionLog };
 }
 
+function runAgentWorkflow(eventData) {
+  return runRevisions(buildPlan(eventData));
+}
+
 if (typeof window !== "undefined") {
-  window.AgentTrio = { Mastermind, Workhorse, DevilsAdvocate, runAgentWorkflow, formatINR, eventLabel, timeToMinutes };
+  window.AgentTrio = { Mastermind, Workhorse, DevilsAdvocate, runAgentWorkflow, buildPlan, runRevisions, formatINR, eventLabel, timeToMinutes };
 }
