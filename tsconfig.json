@@ -1,0 +1,17 @@
+{
+  "$comment": "Dev-only type checking of the browser sources. Nothing here ships: the app loads the three .js files directly and has no build step. Run with `npm run typecheck`.",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleDetection": "legacy",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": false,
+    "noImplicitAny": false,
+    "skipLibCheck": true,
+    "types": []
+  },
+  "include": ["js/agents.js", "js/ai.js", "js/app.js", "types/**/*.d.ts"]
+}

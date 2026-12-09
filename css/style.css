@@ -118,7 +118,8 @@ input, select, textarea { font-family: inherit; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 .icon-btn {
-  position: relative; width: 40px; height: 40px; border-radius: 10px;
+  /* 44px: WCAG 2.2 Target Size (2.5.8) comfortably, and 2.5.5 (AAA) */
+  position: relative; width: 44px; height: 44px; border-radius: 10px;
   background: transparent; border: none; color: var(--body);
   display: inline-flex; align-items: center; justify-content: center; transition: background .18s;
 }
@@ -217,7 +218,7 @@ input, select, textarea { font-family: inherit; }
 .features-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; text-align: left; }
 .feature { background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 24px; transition: box-shadow .2s; }
 .feature:hover { box-shadow: var(--shadow); }
-.feature h4 { font-size: 15.5px; margin-bottom: 6px; }
+.feature h3 { font-size: 15.5px; margin-bottom: 6px; }
 .feature p { font-size: 14px; color: var(--body); }
 .footer { text-align: center; padding: 40px 24px; color: var(--body); font-size: 14px; }
 .footer-note { font-size: 12.5px; margin-top: 6px; color: var(--muted); }
@@ -396,7 +397,7 @@ input, select, textarea { font-family: inherit; }
 .progress-bar div { height: 100%; width: 0%; background: var(--success); border-radius: 999px; transition: width .4s ease; }
 #checkProgressText { font-size: 13px; font-weight: 700; color: var(--muted); white-space: nowrap; }
 .check-group { margin-bottom: 18px; }
-.check-group h4 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 8px; }
+.check-group h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 8px; }
 .check-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 10px; font-size: 14.5px; border: 1px solid transparent; transition: background .18s; }
 .check-item:hover { background: var(--bg); border-color: var(--border); }
 .check-item input { margin-top: 3px; width: 17px; height: 17px; accent-color: var(--success); flex-shrink: 0; }
@@ -416,7 +417,7 @@ input, select, textarea { font-family: inherit; }
 .risk-item .fix { display: block; margin-top: 6px; font-size: 13.5px; color: var(--heading); }
 .risk-item .fix::before { content: "🔧 Fix: "; font-weight: 700; }
 .revision-log { margin-top: 16px; background: var(--bg); border: 1px dashed var(--border); border-radius: 12px; padding: 14px 16px; font-size: 14px; }
-.revision-log h4 { font-size: 14px; margin-bottom: 8px; }
+.revision-log h3 { font-size: 14px; margin-bottom: 8px; }
 .revision-log li { margin-left: 18px; margin-bottom: 4px; color: var(--body); }
 
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--heading); color: #fff; padding: 12px 20px; border-radius: 10px; font-size: 14px; font-weight: 600; z-index: 999; box-shadow: 0 8px 24px rgba(0,0,0,.2); }
@@ -493,5 +494,5 @@ input, select, textarea { font-family: inherit; }
 .step-src.live { background: #EAF2FF; color: #1D4E8C; }
 .step-src.local { background: var(--bg-secondary); color: var(--muted); }
 .advisory-box { margin-top: 16px; }
-#advisoryBox h4 { font-size: 14px; margin-bottom: 10px; color: var(--heading); }
+#advisoryBox h3 { font-size: 14px; margin-bottom: 10px; color: var(--heading); }
 .advisory-note { font-size: 12.5px; color: var(--muted); margin-top: 4px; font-style: italic; }

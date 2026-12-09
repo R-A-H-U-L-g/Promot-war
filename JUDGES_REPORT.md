@@ -106,3 +106,51 @@ One shared escaping/number helper set instead of two local copies (SEC20 asserts
 | **Total** | **86/100** | **89/100** | +2 security, +1 accessibility |
 
 Remaining: no CI running the suite, no plan library, schedule times not editable, Pollinations latency, and no assistive-technology verification. `Hackathon-ready: YES`.
+
+---
+
+## 🔬 Third pass — 9-phase optimization (2026-12-09)
+
+Full detail in **`OPTIMIZATION_REPORT.md`** (audit → fixes → measurements → limits). This section only
+records what changed for the judges' view; nothing above is rewritten, because those numbers were true
+when measured.
+
+**Evidence moved:** 99 → **125** acceptance assertions (new `OPT1–26` group), ESLint **0 problems** across
+`js/`, `tests/` and `tools/`, and **`tsc --checkJs` from 83 diagnostics to 0** using a dev-only
+`tsconfig.json` + `types/globals.d.ts` — no modules, no bundler, no build step, nothing shipped.
+
+Measured with `node tools/measure-esc.js`:
+
+| Metric | Before | After |
+|---|---|---|
+| `esc()` per 300 000 calls (same realm, same corpus) | 230 ms | **216 ms (−6.0 %)**, byte-identical output |
+| Checklist progress tick over 60 items | 0.1528 ms, 2 selector passes | **0.1034 ms, 1 pass (−32.3 %)** |
+| Requests on repeat visit with a stored key | 1 config probe + a 300 ms timer | **0 requests, 0 timers** |
+| Largest function (`runWorkflowSteps`) | 125 lines | **50 lines** (`generatePlan` 85 → 25) |
+| Page landmarks / heading order | 3 `<main>`, skip link with no target, `h2→h4` skip | **1 focusable `<main id="main">**, no skipped level |
+| Ship weight (gzipped) | 47 292 B | 50 174 B (**+6.1 %**, cost of documentation; still zero dependencies) |
+
+Two findings are recorded as failures rather than wins, deliberately:
+
+1. The first `esc()` benchmark reported a **45 % regression** — the harness had loaded the script in a
+   `vm` context, so every map lookup crossed a realm boundary. Re-measured in one realm it is +6.0 %.
+   The corrected harness header says so; a `String(value ?? "")` micro-variant that measured *worse*
+   was reverted.
+2. Renaming the shared helpers broke two internal call sites that had silently depended on a global
+   from another file. `OPT21` now loads `agents.js` alone in a bare VM context to prove self-containment.
+
+### Strict re-score (same rubric and weights as above)
+
+| Judge | After pass 2 | After pass 3 | Reason |
+|---|---|---|---|
+| J1 Problem/Innovation | 26/30 | 26/30 | no feature was added or removed in this pass — alignment is unchanged by design |
+| J2 UI/UX | 14/15 | 14/15 | visual design untouched; structure (landmarks, headings, focus, Escape, reduced motion) improved |
+| J3 AI multi-agent | 18/20 | 18/20 | three live calls per plan unchanged; the live-call ledger is now written by one function |
+| J4 Backend/Security/Eng | 14/15 | **15/15** | 0 lint + 0 type errors + 125 tests + reproducible before/after measurements; security re-verified with nothing relaxed |
+| J5 Real-world practicality | 17/20 | 17/20 | still no account system, plan library or server-side persistence |
+| **Total** | **89/100** | **90/100** | +1 engineering |
+
+`Hackathon-ready: YES`. The six 100/100 figures in the optimization brief remain **targets**: the axes
+this pass could measure are at 91–100 (see `OPTIMIZATION_REPORT.md` → *Final measured evaluation*), and
+the gap to 100 on the rest is evidence we could not produce here — a real browser for axe-core and
+Lighthouse, a live Vercel response to confirm `vercel.json` headers, and an assistive-technology pass.

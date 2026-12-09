@@ -71,5 +71,22 @@ export default [
       "no-empty": ["error", { allowEmptyCatch: true }],
     },
   },
+  {
+    // dev-only measurement scripts (Node, CommonJS) — never shipped
+    files: ["tools/**/*.js"],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: "commonjs",
+      globals: {
+        require: "readonly", module: "writable", process: "readonly", console: "readonly",
+        __dirname: "readonly", setTimeout: "readonly",
+      },
+    },
+    rules: {
+      "no-undef": "error",
+      "no-unused-vars": ["warn", { args: "none", caughtErrors: "none" }],
+      "no-empty": ["error", { allowEmptyCatch: true }],
+    },
+  },
   { ignores: ["node_modules/**", "screenshots/**", "mockups/**", ".vercel/**"] },
 ];
