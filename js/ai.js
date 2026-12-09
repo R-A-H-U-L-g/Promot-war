@@ -21,6 +21,7 @@
 const LiveAI = (function () {
   const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
   const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+  const GEMINI_KEY_HINT = /^AIza[\w-]+$/;
   const TIMEOUT_MS = 60000;
 
   /* ---------- Prompt ---------- */
@@ -100,6 +101,44 @@ Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day).
   async function fetchDraft(ev, opts = {}) {
     if (opts.provider === "gemini") return fetchGemini(ev, opts.geminiKey);
     return fetchPollinations(ev);
+  }
+
+  /* ---------- Connectivity ping (small, fast, no plan needed) ---------- */
+  async function ping(provider, geminiKey) {
+    const t0 = Date.now();
+    let text;
+    if (provider === "gemini") {
+      if (!geminiKey || !GEMINI_KEY_HINT.test(geminiKey.trim())) {
+        throw new Error('Gemini key missing or malformed (keys start with "AIza")');
+      }
+      const data = await postJSON(GEMINI_URL + "?key=" + encodeURIComponent(geminiKey.trim()), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: "Reply with exactly one word: OK" }] }],
+          generationConfig: { temperature: 0, maxOutputTokens: 8 },
+        }),
+      });
+      const parts = data?.candidates?.[0]?.content?.parts;
+      text = Array.isArray(parts) ? parts.map((p) => p.text || "").join("") : "";
+    } else {
+      const data = await postJSON(POLLINATIONS_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        referrer: "planora-event-planner",
+        body: JSON.stringify({
+          model: "openai",
+          messages: [{ role: "user", content: "Reply with exactly one word: OK" }],
+          temperature: 0,
+        }),
+      });
+      text = data?.choices?.[0]?.message?.content || "";
+    }
+    const ms = Date.now() - t0;
+    if (!String(text).trim()) {
+      return { ok: false, reachable: true, ms, sample: "API responded, but the reply was empty" };
+    }
+    return { ok: true, reachable: true, ms, sample: String(text).trim().slice(0, 40) };
   }
 
   /* ---------- Robust JSON extraction ---------- */
@@ -228,7 +267,7 @@ Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day).
     };
   }
 
-  return { draftPlan, extractJSON, normSchedule, normBudget, normChecklist, normTime, buildPrompt, VALID_CATS, GEMINI_KEY_HINT: /^AIza[\w-]+$/ };
+  return { draftPlan, ping, extractJSON, normSchedule, normBudget, normChecklist, normTime, buildPrompt, VALID_CATS, GEMINI_KEY_HINT };
 })();
 
 if (typeof window !== "undefined") {

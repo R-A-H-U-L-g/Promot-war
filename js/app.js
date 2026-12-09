@@ -47,6 +47,42 @@ function providerName(mode) {
   });
 })();
 
+/* ---------- 🔌 Test connection button ---------- */
+const testBtn = $("testApiBtn"), testRes = $("testResult");
+testBtn.addEventListener("click", async () => {
+  const mode = getAiMode();
+  testRes.hidden = false;
+  if (mode === "demo") {
+    testRes.className = "test-res ok";
+    testRes.textContent = "🧪 Demo Mode uses no connection — nothing to test. It always works offline.";
+    return;
+  }
+  if (mode === "gemini" && !getGeminiKey()) {
+    testRes.className = "test-res err";
+    testRes.textContent = "🔑 Paste your Gemini API key first (free at aistudio.google.com/apikey).";
+    $("geminiKeyRow").hidden = false;
+    $("geminiKey").focus();
+    return;
+  }
+  testBtn.disabled = true;
+  testRes.className = "test-res";
+  testRes.textContent = "⏳ Pinging the live API from your browser…";
+  try {
+    const r = await LiveAI.ping(mode, getGeminiKey());
+    if (r.ok) {
+      testRes.className = "test-res ok";
+      testRes.textContent = `✅ ${mode === "gemini" ? "Gemini" : "Pollinations"} is live — replied "${r.sample}" in ${r.ms}ms. Ready to generate!`;
+    } else {
+      testRes.className = "test-res err";
+      testRes.textContent = `⚠️ API reachable, but replied empty (${r.ms}ms). Try again or use another mode.`;
+    }
+  } catch (err) {
+    testRes.className = "test-res err";
+    testRes.textContent = `❌ Failed: ${err.message}. Generate will auto-fall-back to Demo Mode (labelled).`;
+  }
+  testBtn.disabled = false;
+});
+
 function renderPlannerBanner() {
   const b = $("bannerPlanner");
   const mode = getAiMode();

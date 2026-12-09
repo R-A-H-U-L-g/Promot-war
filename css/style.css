@@ -407,3 +407,9 @@ input, select, textarea { font-family: inherit; }
   .card { box-shadow: none; border: 1px solid #ddd; break-inside: avoid; }
   body { background: #fff; }
 }
+
+/* Test-connection row */
+.source-actions { display: flex; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
+.test-res { font-size: 13px; font-weight: 600; }
+.test-res.ok { color: var(--success); }
+.test-res.err { color: var(--error); }
