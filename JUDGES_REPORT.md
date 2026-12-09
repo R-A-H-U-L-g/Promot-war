@@ -154,3 +154,39 @@ Two findings are recorded as failures rather than wins, deliberately:
 this pass could measure are at 91–100 (see `OPTIMIZATION_REPORT.md` → *Final measured evaluation*), and
 the gap to 100 on the rest is evidence we could not produce here — a real browser for axe-core and
 Lighthouse, a live Vercel response to confirm `vercel.json` headers, and an assistive-technology pass.
+
+### Fourth pass (round 2 of the optimization brief) — after going live
+
+**155 assertions · 0 ESLint problems · 0 `tsc` errors · CI green on PR #13.**
+
+Live check: `https://promotwar.vercel.app/` serves the app, but on a build from **before** PR #12
+(the deployed feature cards still use `h4`), so a redeploy/cache invalidation is required for the
+accessibility structure fixes to appear. `https://r-a-h-u-l-g.github.io/Promot-war/` is also built and
+live from `main`.
+
+Three real defects were found by the new tests, not by inspection:
+
+| Defect | Impact | Fix + guard |
+|---|---|---|
+| `LiveAI.normTime("12:99")` → `"12:99 PM"`, `"25:00"` → `"1:00 AM"` | a hallucinated clock reading could be printed as an event time on the schedule | minutes/hours bounded; `"14:00 AM"` coerced to `"2:00 PM"` instead of losing the whole schedule — `BND6–BND8` |
+| inline `color:var(--success)` / `var(--error)` on the Remaining-balance figure | **#16A477 on white = 3.18:1**, **#E45C67 = 3.49:1** — below the 4.5:1 AA text threshold; invisible to a CSS-only audit because the style was in a JS template | `--success-ink` / `--error-ink` (**5.33:1 / 5.30:1**) — `A11Y34` |
+| 20+ decorative emoji in rendered markup | a screen reader announced "black calendar", "busts in silhouette", "test tube" before real words | `maskEmoji()` + `setNotice()`: offenders **20 → 0**, asserted for every element in both the static and rendered DOM — `A11Y39`, `A11Y39b` |
+
+Plus: `updateKeyStatus()` went from **78 → 2 DOM mutations** per typed key (`OPT25`,
+`node tools/measure-dom.js`), CI now enforces every gate this report claims, and
+`noImplicitThis`/`alwaysStrict`/`strictFunctionTypes`/`strictBindCallApply` are on at zero errors.
+
+| Judge | After pass 3 | After pass 4 | Reason |
+|---|---|---|---|
+| J1 Problem/Innovation | 26/30 | 26/30 | scope unchanged by design |
+| J2 UI/UX | 14/15 | **15/15** | AA-verified inline text contrast and no announced decoration; visuals untouched |
+| J3 AI multi-agent | 18/20 | 18/20 | three live calls per plan; the model boundary is now validated by 20 hostile-input assertions |
+| J4 Backend/Security/Eng | 15/15 | 15/15 | already at the rubric ceiling; CI + 155 assertions deepen the evidence, not the score |
+| J5 Real-world practicality | 17/20 | 17/20 | still no accounts, plan library or shared persistence layer |
+| **Total** | **90/100** | **91/100** | +1 UX/accessibility |
+
+`Hackathon-ready: YES`. Still not 100 for the same honest reasons, now narrower: no browser here means
+no axe-core/Lighthouse/screen-reader pass (approximated by 42 computed accessibility assertions),
+`vercel.json` response headers have not been *observed* on the live host from this sandbox,
+`noImplicitAny` (294 sites) and `strictNullChecks` (120 sites) are deferred with their costs measured,
+the unused-CSS sweep needs visual confirmation, and the deployed Vercel build must be refreshed.

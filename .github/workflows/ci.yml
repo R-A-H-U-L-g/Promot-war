@@ -1,0 +1,63 @@
+name: CI
+
+# The app itself has zero dependencies and no build step, so CI is just the four
+# gates the project is judged on: lint, types, behaviour, and "does the static
+# site actually serve".
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Lint · Typecheck · Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # No package-lock.json is committed on purpose: the shipped site has no
+      # dependencies, and package.json only exists so the checks are one command.
+      - name: Install dev tooling (eslint, jsdom, typescript)
+        run: npm install --no-audit --no-fund
+
+      - name: ESLint (js/, tests/, tools/)
+        run: npm run lint -- --max-warnings=0
+
+      - name: TypeScript (tsc --checkJs, no emit)
+        run: npm run typecheck
+
+      - name: Acceptance suite (155 jsdom assertions)
+        run: npm test
+
+      - name: Efficiency measurements (informational log)
+        run: npm run measure
+
+      - name: Smoke test — serve the static site and fetch every asset
+        run: |
+          python3 -m http.server 8000 >/tmp/http.log 2>&1 &
+          sleep 2
+          fail=0
+          for f in "" index.html css/style.css js/agents.js js/ai.js js/app.js; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8000/$f")
+            echo "$code /$f"
+            [ "$code" = "200" ] || fail=1
+          done
+          # the dev-only config probe must NOT exist in a public build
+          code=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8000/js/config.local.json")
+          echo "$code /js/config.local.json (expected 404)"
+          [ "$code" = "404" ] || fail=1
+          exit $fail

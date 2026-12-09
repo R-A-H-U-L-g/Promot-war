@@ -245,19 +245,35 @@ Reply with ONLY valid JSON:
     throw new Error("Response was not valid JSON");
   }
 
-  /* ---------- Time helpers (accept 24h "14:30" or "2:30 PM") ---------- */
+  /* ---------- Time helpers (accept 24h "14:30" or "2:30 PM") ----------
+     A model that invents a clock reading must not be able to put it on the
+     schedule: the digits have to be a real time, so minutes are 00-59 and the
+     hour is bounded by whichever notation the string used. (Before this fix
+     "12:99" normalised to "12:99 PM" and rendered as an event time.) */
   function normTime(t) {
     if (typeof t !== "string") return null;
     const s = t.trim();
     if (/all\s*day/i.test(s)) return "All Day";
     let m = s.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
-    if (m) return m[1].replace(/^0/, "") + ":" + m[2] + " " + m[3].toUpperCase();
+    if (m) {
+      const h = parseInt(m[1], 10), min = parseInt(m[2], 10);
+      if (min > 59 || h > 23) return null;                   // 99 minutes is not a time
+      // Models routinely mix notations ("14:00 AM"). The digits are the reliable
+      // part, so a 13-23 hour keeps its own value and the meridiem is derived;
+      // 1-12 honours the meridiem. Nothing impossible survives this.
+      const pm = /pm/i.test(m[3]);
+      const h24 = h > 12 ? h : (pm ? (h === 12 ? 12 : h + 12) : (h === 12 ? 0 : h));
+      const period = h24 >= 12 ? "PM" : "AM";
+      return (h24 % 12 || 12) + ":" + m[2] + " " + period;
+    }
     m = s.match(/^(\d{1,2}):(\d{2})$/);
     if (m) {
-      let h = parseInt(m[1], 10) % 24, min = m[2];
+      const h24 = parseInt(m[1], 10), min = parseInt(m[2], 10);
+      if (min > 59 || h24 > 23) return null;                 // no 25:00, no 99 minutes
+      let h = h24 % 24;
       const period = h >= 12 ? "PM" : "AM";
       h = h % 12 || 12;
-      return h + ":" + min + " " + period;
+      return h + ":" + m[2] + " " + period;
     }
     return null;
   }
