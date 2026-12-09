@@ -14,16 +14,32 @@ let currentReport = null;
 
 /* ---------- AI source helpers ---------- */
 const KEY_STORAGE = "planora.geminiKey";
+let localConfig = {};
+
 function getAiMode() {
   return (document.querySelector('input[name="aiSource"]:checked') || {}).value || "pollinations";
 }
 function getGeminiKey() {
   const el = $("geminiKey");
-  return (el ? el.value : "").trim() || (localStorage.getItem(KEY_STORAGE) || "").trim();
+  return (el ? el.value : "").trim()
+    || (localStorage.getItem(KEY_STORAGE) || "").trim()
+    || (localConfig.geminiKey || "");
 }
 function providerName(mode) {
   return mode === "gemini" ? "Google Gemini (free tier)" : "Pollinations.ai (free keyless API)";
 }
+
+/* Load a gitignored local key file if present (dev convenience).
+   On public deployments this 404s silently — visitors use the UI field. */
+fetch("js/config.local.json")
+  .then((r) => (r.ok ? r.json() : null))
+  .then((cfg) => {
+    if (cfg && cfg.geminiKey) {
+      localConfig = cfg;
+      log("system", "🔑 Local Gemini key loaded from js/config.local.json (gitignored — never committed).");
+    }
+  })
+  .catch(() => { /* no local config — perfectly normal */ });
 
 // Restore a previously saved key + wire the key row
 (function initGeminiKey() {
@@ -33,11 +49,14 @@ function providerName(mode) {
     const v = e.target.value.trim();
     if (v) localStorage.setItem(KEY_STORAGE, v);
     else localStorage.removeItem(KEY_STORAGE);
+    localConfig = {}; // a manually entered key overrides the local config file
+    updateKeyStatus();
   });
   $("clearKeyBtn").addEventListener("click", () => {
     localStorage.removeItem(KEY_STORAGE);
     $("geminiKey").value = "";
-    showToast("🔒 Saved Gemini key removed from this browser");
+    showToast("🔒 Gemini key removed from this browser");
+    updateKeyStatus();
   });
   document.querySelectorAll('input[name="aiSource"]').forEach((radio) => {
     radio.addEventListener("change", () => {
@@ -46,6 +65,28 @@ function providerName(mode) {
     });
   });
 })();
+
+/* Small status line under the key field (shows local-config detection) */
+function updateKeyStatus() {
+  let el = $("keyStatus");
+  if (!el) {
+    el = document.createElement("small");
+    el.id = "keyStatus";
+    $("geminiKeyRow").querySelector(".field").appendChild(el);
+  }
+  if (getGeminiKey()) {
+    const fromFile = !($("geminiKey").value.trim() || localStorage.getItem(KEY_STORAGE));
+    el.textContent = fromFile
+      ? "✅ Active key auto-loaded from js/config.local.json (gitignored — not in the repo)."
+      : "✅ Key active — stored only in this browser (localStorage).";
+    el.style.color = "var(--success)";
+  } else {
+    el.textContent = "No key set — Gemini mode will fall back to Demo Mode with a clear label.";
+    el.style.color = "var(--warning)";
+  }
+}
+// re-check once the local config fetch settles
+setTimeout(updateKeyStatus, 300);
 
 /* ---------- 🔌 Test connection button ---------- */
 const testBtn = $("testApiBtn"), testRes = $("testResult");
