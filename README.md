@@ -10,14 +10,22 @@ A premium SaaS-style web app where **three AI agents work as a team** to create 
 
 ## 👥 The Agent Trio
 
-| Agent | Role | What it does |
-|-------|------|--------------|
-| 🧠 **Mastermind** | Strategic Planner | Understands requirements, breaks event into tasks, sets priorities, assigns steps |
-| 🛠️ **Workhorse** | Execution Specialist | Generates schedule, budget breakdown, checklist, resource estimates |
-| 😈 **Devil's Advocate** | Quality & Risk Checker | Finds conflicts, budget errors, missing tasks, capacity & timeline risks; sends work back for revision |
+In **Live AI mode, all three agents make their own real API calls** (≈3 calls per plan):
 
-**Workflow:** Mastermind → Workhorse → Devil's Advocate → Final Verified Plan
-If issues are found, work goes **back to Workhorse to fix**, then it's **re-checked** (max 2 rounds). We never claim verification that didn't actually run.
+| Agent | Role | Live mode | Always (even offline) |
+|-------|------|-----------|------------------------|
+| 🧠 **Mastermind** | Strategic Planner | Live call → breaks event into prioritized, assigned steps | Deterministic local steps |
+| 🛠️ **Workhorse** | Execution Specialist | Live call → schedule, 7-category budget, checklist | Local templates |
+| 😈 **Devil's Advocate** | Quality & Risk Checker | **Extra** live risk audit (advisory) | **Deterministic checks + revision loop — the real gate, always runs locally** |
+
+**Workflow:** 🧠 Mastermind → 🛠️ Workhorse → 😈 Devil's Advocate → Final Verified Plan.
+If the deterministic checks find issues, work goes **back to Workhorse to fix**, then it's **re-checked** (max 2 rounds).
+
+**Honesty (per the problem statement):** each agent's source (live vs local) is labelled in
+`plan.liveCalls` and shown on the Overview chips, the Risk Analysis tab, and exports. The live
+Devil's Advocate audit is *advisory only* — the actual pass/fail gate is the deterministic
+checks, which genuinely run. We never claim verification that didn't happen, and a fallback is
+never presented as a live-model result.
 
 ---
 
@@ -64,8 +72,8 @@ Pick one before generating. The source is **always labelled** in the log, the da
 
 | Mode | Provider | Needs a key? | What happens |
 |------|----------|--------------|--------------|
-| 🌐 **Live AI — Free** | **Pollinations.ai** | No | A real AI API is called from your browser. Free & keyless. |
-| 🔑 **Live AI — Gemini** | **Google Gemini 2.5 Flash** | Yes (free tier) | You paste your own [AI Studio](https://aistudio.google.com/apikey) key. Stored **only** in your browser's `localStorage`, sent **only** to `googleapis.com`. Never touches the repo or any server. |
+| 🌐 **Live AI — Free** | **Pollinations.ai** | No | All 3 agents call a real AI API from your browser. Free & keyless. |
+| 🔑 **Live AI — Gemini** | **Google Gemini** (2.5-flash → flash-lite-latest → 3.1-flash-lite fallback chain) | Yes (free tier) | Each agent calls Google from your browser (≈3 req/plan). Key stored **only** in your browser (`localStorage` or gitignored `js/config.local.json`), sent **only** to `googleapis.com`. Never touches the repo or any server. |
 | 🧪 **Demo Mode** | Local templates | No | Fully offline. Sample plan from smart templates in `agents.js`. |
 
 **Safety & honesty:**

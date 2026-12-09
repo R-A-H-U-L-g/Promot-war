@@ -413,3 +413,11 @@ input, select, textarea { font-family: inherit; }
 .test-res { font-size: 13px; font-weight: 600; }
 .test-res.ok { color: var(--success); }
 .test-res.err { color: var(--error); }
+
+/* Step source badges + live advisory */
+.step-src { font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px; margin-left: 4px; vertical-align: middle; }
+.step-src.live { background: #EAF2FF; color: #1D4E8C; }
+.step-src.local { background: var(--bg-secondary); color: var(--muted); }
+.advisory-box { margin-top: 16px; }
+#advisoryBox h4 { font-size: 14px; margin-bottom: 10px; color: var(--heading); }
+.advisory-note { font-size: 12.5px; color: var(--muted); margin-top: 4px; font-style: italic; }

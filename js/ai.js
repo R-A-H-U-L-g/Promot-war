@@ -1,36 +1,46 @@
 /* ============================================================
-   PLANORA — LiveAI connector
+   PLANORA — LiveAI connector (all THREE agents use real AI)
    ------------------------------------------------------------
-   Real live AI with two providers, both usable from a static
-   repo with NO server:
+   Per the problem statement, three agents collaborate:
+   1. Mastermind (live call)  → strategy: breaks event into steps
+   2. Workhorse  (live call)  → builds schedule, budget, checklist
+   3. Devil's Advocate (live call) → risk audit (advisory), ON TOP of
+      deterministic local checks that always run and always gate the
+      plan (revision loop) — verification is never outsourced blindly.
 
-   1. "pollinations" (default) — Pollinations.ai text API.
-      Free, keyless, no signup. Called straight from the browser.
-   2. "gemini" — Google Gemini (gemini-2.5-flash) on the Google AI
-      Studio FREE tier. The user pastes their own key; it is stored
-      only in their browser (localStorage) and sent only to
-      googleapis.com. Nothing is committed to the repo.
+   Providers (both free, both called from the browser):
+   - "pollinations": Pollinations.ai — keyless, no signup
+   - "gemini": Google Gemini free tier — user's own AI Studio key
+     (localStorage or gitignored js/config.local.json; never committed)
 
    Honesty rules:
-   - If the API fails / is unreachable / returns junk, we fall
-     back to the local template engine and LABEL it Demo Mode.
-   - The Devil's Advocate quality checks always run locally on
-     whatever plan exists (live or demo) — verification is real.
+   - Any agent's live call can fail independently → that agent degrades
+     to local logic and is LABELLED as such (plan.liveCalls map).
+   - If Workhorse fails entirely → Demo Mode fallback, labelled.
+   - Google counts failed requests against quota, so we count them too.
    ============================================================ */
 
 const LiveAI = (function () {
   const POLLINATIONS_URL = "https://text.pollinations.ai/openai";
   const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models/";
-  /* Dec 2026: gemini-2.5-flash is deprecated & routed elsewhere; free tiers
-     are tiny (~20 req/day measured) and per-project. Try in order, fall
-     through on quota/routing errors. */
+  /* Dec 2026: gemini-2.5-flash is deprecated & access-limited; try in order,
+     fall through on 403/404/429 (quota, deprecation-routing, access). */
   const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-3.1-flash-lite"];
   // Google API keys: classic "AIza…" AND the new AI Studio "AQ.…" format
   const GEMINI_KEY_HINT = /^(AIza[\w-]{20,}|AQ\.[\w-]{20,})$/;
   const TIMEOUT_MS = 60000;
 
-  /* ---------- Prompt ---------- */
-  function buildPrompt(ev) {
+  /* ---------- Prompts (one per agent) ---------- */
+  function mastermindPrompt(ev) {
+    return `You are the "Mastermind" strategic planner agent of an event planning app in India.
+Event: "${ev.eventName}" | Type: ${ev.eventType} | Date: ${ev.date} | Location: "${ev.location}" | Budget: INR ${ev.budget} | Guests: ${ev.guests} | Requirements: "${ev.requirements || "none"}"
+
+Break organising THIS event into 4-6 concrete steps in priority order.
+Reply with ONLY valid JSON (no markdown):
+{"steps":[{"title":"short step name","reason":"why, 1 line","assignee":"which team (Core Team, Events Team, Marketing Team, Finance Team, Volunteer Squad, Catering Team)"}]}`;
+  }
+
+  function workhorsePrompt(ev) {
     const cats = ["Venue & Decoration", "Catering & Food", "Entertainment & Guests",
       "Marketing & Promotion", "Equipment & Technical", "Transport & Logistics", "Contingency"];
     return `You are the "Workhorse" execution agent of an event planning app. Create a practical plan for this event in India:
@@ -44,6 +54,22 @@ Reply with ONLY valid JSON (no markdown, no commentary) in exactly this shape:
  "checklist": [{"group":"Before the Event","items":[{"task":"...","priority":"high","deadlineDays":14,"assigned":"Marketing Team"}]}, {"group":"Event Day","items":[...]}, {"group":"After the Event","items":[...]}]  // 12-20 realistic tasks total
 }
 Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day). Priority is "high", "medium" or "low". Honour every stated requirement somewhere in the plan.`;
+  }
+
+  function devilPrompt(ev, plan, report) {
+    const summary = {
+      event: `"${ev.eventName}" on ${ev.date} at ${ev.location}, ${ev.guests} guests, INR ${ev.budget}${ev.requirements ? ", requirements: " + ev.requirements : ""}`,
+      schedule: plan.schedule.map((s) => s.startTime + "–" + s.endTime + " " + s.title),
+      budget: plan.budget.categories.map((c) => c.name + ": INR " + c.amount),
+      taskCount: plan.checklist.reduce((n, g) => n + g.items.length, 0),
+      alreadyFoundLocally: [...report.issues, ...report.warnings].map((i) => i.id),
+    };
+    return `You are the "Devil's Advocate" risk & quality auditor of an event planning team in India. Audit this plan for REAL practical problems (vendor lead times, permissions/licences, weather, staffing ratios, guest-flow, cash flow, timeline feasibility, missed requirements).
+Plan: ${JSON.stringify(summary)}
+
+Do NOT repeat problems already found locally (listed in alreadyFoundLocally). Find at most 5 NEW findings, or an empty list if the plan is genuinely solid.
+Reply with ONLY valid JSON:
+{"findings":[{"severity":"high|medium|low","title":"short problem","detail":"why it matters for THIS event","fix":"one-line practical fix"}]}`;
   }
 
   /* ---------- Fetch helpers (shared timeout) ---------- */
@@ -67,21 +93,68 @@ Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day).
       }
       return res.json();
     } catch (err) {
-      if (err.name === "AbortError") { const e = new Error("Timed out after " + TIMEOUT_MS / 1000 + "s"); e.name = "TimeoutError"; throw e; }
+      if (err.name === "AbortError") {
+        const e = new Error("Timed out after " + TIMEOUT_MS / 1000 + "s");
+        e.name = "TimeoutError";
+        throw e;
+      }
       throw err;
     } finally {
       clearTimeout(timer);
     }
   }
 
-  async function fetchPollinations(ev) {
+  function isValidKey(k) {
+    return !!k && GEMINI_KEY_HINT.test(k.trim());
+  }
+
+  /* Gemini: tries GEMINI_MODELS in order; 403/404/429 → next model, else rethrow */
+  async function geminiComplete(promptText, apiKey, cfg = {}) {
+    if (!isValidKey(apiKey)) {
+      throw new Error('Gemini key missing or malformed (AI Studio keys start with "AIza" or "AQ.")');
+    }
+    const generationConfig = {
+      temperature: cfg.temperature ?? 0.6,
+      maxOutputTokens: cfg.maxOutputTokens ?? 4096,
+    };
+    if (cfg.json !== false) generationConfig.responseMimeType = "application/json";
+    let lastErr;
+    for (const model of GEMINI_MODELS) {
+      try {
+        const data = await postJSON(
+          GEMINI_BASE + model + ":generateContent?key=" + encodeURIComponent(apiKey.trim()),
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ contents: [{ parts: [{ text: promptText }] }], generationConfig }),
+          }
+        );
+        const parts = data?.candidates?.[0]?.content?.parts;
+        const text = Array.isArray(parts) ? parts.map((p) => p.text || "").join("") : "";
+        if (!text) { lastErr = new Error("Gemini (" + model + ") replied empty"); continue; }
+        return { text, model, usage: data?.usageMetadata || {} };
+      } catch (err) {
+        lastErr = err;
+        const tryNext = err.name === "ApiError" && [403, 404, 429].includes(err.status);
+        if (!tryNext) throw err;
+      }
+    }
+    if (lastErr?.quota) {
+      const e = new Error("Quota exhausted: " + lastErr.quota.quotaId + " (limit " + lastErr.quota.quotaValue + " — resets midnight Pacific)");
+      e.name = "ApiError"; e.status = 429; e.quota = lastErr.quota;
+      throw e;
+    }
+    throw lastErr || new Error("All Gemini models failed");
+  }
+
+  async function pollinationsComplete(promptText) {
     const data = await postJSON(POLLINATIONS_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       referrer: "planora-event-planner",
       body: JSON.stringify({
         model: "openai",
-        messages: [{ role: "user", content: buildPrompt(ev) }],
+        messages: [{ role: "user", content: promptText }],
         temperature: 0.6,
       }),
     });
@@ -90,101 +163,9 @@ Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day).
     return { text, model: "pollinations/openai", usage: data?.usage || {} };
   }
 
-  function isValidKey(k) {
-    return !!k && GEMINI_KEY_HINT.test(k.trim());
-  }
-
-  async function fetchGemini(ev, apiKey) {
-    if (!isValidKey(apiKey)) {
-      throw new Error('Gemini key missing or malformed (AI Studio keys start with "AIza" or "AQ.")');
-    }
-    const body = JSON.stringify({
-      contents: [{ parts: [{ text: buildPrompt(ev) }] }],
-      generationConfig: { temperature: 0.6, responseMimeType: "application/json" },
-    });
-    let lastErr;
-    for (const model of GEMINI_MODELS) {
-      try {
-        const data = await postJSON(GEMINI_BASE + model + ":generateContent?key=" + encodeURIComponent(apiKey.trim()), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body,
-        });
-        const parts = data?.candidates?.[0]?.content?.parts;
-        const text = Array.isArray(parts) ? parts.map((p) => p.text || "").join("") : "";
-        if (!text) { lastErr = new Error("Gemini (" + model + ") replied empty"); continue; }
-        return { text, model, usage: data?.usageMetadata || {} };
-      } catch (err) {
-        lastErr = err;
-        // Fall through to the next model on quota / deprecation-routing / access errors
-        const retryOtherModel = err.name === "ApiError" && [403, 404, 429].includes(err.status);
-        if (!retryOtherModel) throw err;
-      }
-    }
-    throw lastErr || new Error("All Gemini models failed");
-  }
-
-  async function fetchDraft(ev, opts = {}) {
-    if (opts.provider === "gemini") return fetchGemini(ev, opts.geminiKey);
-    return fetchPollinations(ev);
-  }
-
-  /* ---------- Connectivity ping (small, fast, no plan needed) ---------- */
-  async function ping(provider, geminiKey) {
-    const t0 = Date.now();
-    let text, usedModel;
-    if (provider === "gemini") {
-      if (!isValidKey(geminiKey)) {
-        throw new Error('Gemini key missing or malformed (keys start with "AIza" or "AQ.")');
-      }
-      let lastErr;
-      for (const model of GEMINI_MODELS) {
-        try {
-          const data = await postJSON(GEMINI_BASE + model + ":generateContent?key=" + encodeURIComponent(geminiKey.trim()), {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: "Reply with exactly one word: OK" }] }],
-              generationConfig: { temperature: 0, maxOutputTokens: 8 },
-            }),
-          });
-          const parts = data?.candidates?.[0]?.content?.parts;
-          text = Array.isArray(parts) ? parts.map((p) => p.text || "").join("") : "";
-          if (!text) { lastErr = new Error("Gemini (" + model + ") replied empty"); continue; }
-          usedModel = model;
-          break;
-        } catch (err) {
-          lastErr = err;
-          const tryNext = err.name === "ApiError" && [403, 404, 429].includes(err.status);
-          if (!tryNext) throw err;
-        }
-      }
-      if (!text) {
-        if (lastErr?.quota) {
-          const e = new Error("Quota exhausted: " + lastErr.quota.quotaId + " (limit " + lastErr.quota.quotaValue + " — resets midnight Pacific)");
-          e.quota = lastErr.quota;
-          throw e;
-        }
-        throw lastErr || new Error("All Gemini models failed");
-      }
-    } else {
-      const data = await postJSON(POLLINATIONS_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        referrer: "planora-event-planner",
-        body: JSON.stringify({
-          model: "openai",
-          messages: [{ role: "user", content: "Reply with exactly one word: OK" }],
-          temperature: 0,
-        }),
-      });
-      text = data?.choices?.[0]?.message?.content || "";
-    }
-    const ms = Date.now() - t0;
-    if (!String(text).trim()) {
-      return { ok: false, reachable: true, ms, sample: "API responded, but the reply was empty" };
-    }
-    return { ok: true, reachable: true, ms, model: usedModel || "pollinations/openai", sample: String(text).trim().slice(0, 40) };
+  function complete(promptText, opts = {}, cfg = {}) {
+    if (opts.provider === "gemini") return geminiComplete(promptText, opts.geminiKey, cfg);
+    return pollinationsComplete(promptText, cfg);
   }
 
   /* ---------- Robust JSON extraction ---------- */
@@ -228,6 +209,18 @@ Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day).
   /* ---------- Normalisation: never trust raw model output ---------- */
   const VALID_CATS = ["Venue & Decoration", "Catering & Food", "Entertainment & Guests",
     "Marketing & Promotion", "Equipment & Technical", "Transport & Logistics", "Contingency"];
+
+  function normSteps(raw) {
+    if (!Array.isArray(raw)) return null;
+    const steps = raw
+      .filter((s) => s && typeof s.title === "string" && s.title.trim())
+      .map((s) => ({
+        title: s.title.trim().slice(0, 90),
+        reason: String(s.reason || "Strategic step for this event").trim().slice(0, 160),
+        assignee: String(s.assignee || "Core Team").trim().slice(0, 40),
+      }));
+    return steps.length >= 3 && steps.length <= 8 ? steps : null;
+  }
 
   function normSchedule(raw) {
     if (!Array.isArray(raw)) return null;
@@ -294,11 +287,34 @@ Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day).
     return count >= 5 ? groups : null;
   }
 
-  /* ---------- Public: returns a plan draft or throws ---------- */
+  function normFindings(raw) {
+    if (!raw || !Array.isArray(raw.findings)) return null;
+    const findings = raw.findings
+      .filter((f) => f && typeof f.title === "string" && f.title.trim())
+      .slice(0, 5)
+      .map((f) => ({
+        level: ["high", "medium"].includes(String(f.severity).toLowerCase()) ? "warning" : "info",
+        id: "ai-" + f.title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 24),
+        title: f.title.trim().slice(0, 100),
+        detail: String(f.detail || "").trim().slice(0, 220),
+        fix: String(f.fix || "").trim().slice(0, 200),
+        source: "live-ai",
+      }));
+    return findings;
+  }
+
+  /* ---------- Public per-agent APIs ---------- */
+  async function mastermindDraft(eventData, opts = {}) {
+    const res = await complete(mastermindPrompt(eventData), opts, { maxOutputTokens: 1200 });
+    const json = extractJSON(res.text);
+    const steps = normSteps(json.steps);
+    if (!steps) throw new Error("Mastermind live response had no usable steps");
+    return { steps, model: res.model };
+  }
+
   async function draftPlan(eventData, opts = {}) {
-    const { Mastermind } = window.AgentTrio;
-    const { text, model, usage } = await fetchDraft(eventData, opts);
-    const json = extractJSON(text);
+    const res = await complete(workhorsePrompt(eventData), opts, { maxOutputTokens: 4096 });
+    const json = extractJSON(res.text);
     const schedule = normSchedule(json.schedule);
     const budget = normBudget(json.budget, eventData.budget);
     const checklist = normChecklist(json.checklist);
@@ -307,14 +323,35 @@ Times use "H:MM AM/PM". deadlineDays = days BEFORE the event (0 = on event day).
     }
     return {
       eventData,
-      steps: Mastermind.breakTask(eventData), // Mastermind stays deterministic — honest
       schedule, budget, checklist,
       provider: opts.provider === "gemini" ? "gemini" : "pollinations",
-      aiStats: { model, tokens: usage?.totalTokenCount ?? usage?.total_tokens ?? null },
+      aiStats: { model: res.model, tokens: res.usage?.totalTokenCount ?? res.usage?.total_tokens ?? null },
     };
   }
 
-  return { draftPlan, ping, extractJSON, normSchedule, normBudget, normChecklist, normTime, buildPrompt, VALID_CATS, GEMINI_KEY_HINT };
+  async function devilReview(eventData, plan, report, opts = {}) {
+    const res = await complete(devilPrompt(eventData, plan, report), opts, { maxOutputTokens: 1600 });
+    const json = extractJSON(res.text);
+    const findings = normFindings(json);
+    if (findings === null) throw new Error("Devil's Advocate live response was not usable JSON");
+    return { findings, model: res.model };
+  }
+
+  /* ---------- Connectivity ping (small, fast) ---------- */
+  async function ping(provider, geminiKey) {
+    const t0 = Date.now();
+    const PING = "Reply with exactly one word: OK";
+    const res = provider === "gemini"
+      ? await geminiComplete(PING, geminiKey, { temperature: 0, maxOutputTokens: 8, json: false })
+      : await pollinationsComplete(PING);
+    const ms = Date.now() - t0;
+    if (!String(res.text).trim()) {
+      return { ok: false, reachable: true, ms, sample: "API responded, but the reply was empty" };
+    }
+    return { ok: true, reachable: true, ms, model: res.model, sample: String(res.text).trim().slice(0, 40) };
+  }
+
+  return { mastermindDraft, draftPlan, devilReview, ping, extractJSON, normSteps, normSchedule, normBudget, normChecklist, normFindings, normTime, VALID_CATS, GEMINI_KEY_HINT };
 })();
 
 if (typeof window !== "undefined") {
