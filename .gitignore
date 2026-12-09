@@ -1,3 +1,6 @@
 # Local development secrets — NEVER commit
 js/config.local.json
 .env
+
+# Generated AI mockups (binary artifacts, kept out of the repo)
+mockups/
